@@ -620,6 +620,21 @@ void hostWatchBle() {
 
 // A cancelled "press the button" screen withdraws its op: a later press must
 // not run it (it used to wipe the vault after a cancelled factory reset).
+// A factory reset needs no session while Keyra is locked, so anyone on the network can arm one.
+void strangersResetEndsAtTheUnlock() {
+  auto m = make();
+  bool wiped = false;
+  CHECK(m.tryAwaitPresence(Op::FactoryReset, [&] { return wiped = true; }));
+  CHECK(!m.withdrawUnowned(Op::Setup));  // only the op named
+  CHECK(m.withdrawUnowned(Op::FactoryReset) && !m.presence());
+  CHECK(m.onButton(Button::Short, true, g_now).effect == Effect::Blink && !wiped);
+  CHECK(m.opResult() && m.opResult()->code == OpCode::Cancelled);
+  CHECK(!m.withdrawUnowned(Op::FactoryReset));
+  // One a signed-in browser asked for stays: it belongs to that session.
+  CHECK(m.awaitPresence(Op::FactoryReset, [&] { return wiped = true; }, "session"));
+  CHECK(!m.withdrawUnowned(Op::FactoryReset) && m.presence());
+}
+
 void testCancelPresence() {
   int n = 0;
   Machine m([] { return g_now; }, [&n] { return "tok" + std::to_string(++n); });
@@ -895,6 +910,7 @@ int main() {
   pendingCarriesPageHost();
   sequencePartStaysTracked();
   pressIsBoundToItsRequester();
+  strangersResetEndsAtTheUnlock();
   testCancelPresence();
   usbActionIsBoundToItsHost();
   unboundActionsIgnoreUsbChanges();

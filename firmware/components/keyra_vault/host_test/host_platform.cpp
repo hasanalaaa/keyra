@@ -17,7 +17,10 @@ constexpr size_t kHeader = 16;
 size_t gLive = 0, gDirty = 0;
 }  // namespace
 
+size_t test::largestAlloc = 0;
+
 void* mem::alloc(size_t n) {
+  test::largestAlloc = std::max(test::largestAlloc, n);
   auto* p = static_cast<uint8_t*>(std::malloc(n + kHeader));
   if (!p) return nullptr;
   std::memcpy(p, &n, sizeof n);

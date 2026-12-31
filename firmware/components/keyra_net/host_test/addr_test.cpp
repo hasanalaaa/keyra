@@ -14,6 +14,9 @@ void viaFromLocalAddress() {
   // A home LAN that happens to use 192.168.4.0/24 is still the home side.
   CHECK(classify(ipv4(192, 168, 4, 77)) == Via::Home);
   CHECK(classify(0) == Via::Home);  // unknown: the side with more checks
+  CHECK(apOwnsAddress(true, 0) && apOwnsAddress(true, ipv4(192, 168, 1, 42)));
+  CHECK(!apOwnsAddress(false, 0));                // the AP is off
+  CHECK(!apOwnsAddress(true, kApIp) && !apOwnsAddress(false, kApIp));  // the home router gave out the AP's address
 }
 
 void v4MappedAddresses() {

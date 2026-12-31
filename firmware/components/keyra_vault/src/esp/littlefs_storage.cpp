@@ -141,11 +141,17 @@ bool LittleFsStorage::list(const std::string& dir, std::vector<std::string>& nam
   names.clear();
   DIR* d = ::opendir(full(dir).c_str());
   if (!d) return errno == ENOENT;
+  // readdir() returns null at the end and on a read error alike; only errno
+  // tells them apart. A list cut short must fail: the move to the tail would
+  // leave the rest behind and then erase it.
+  errno = 0;
   while (struct dirent* e = ::readdir(d)) {
     if (e->d_type == DT_REG) names.emplace_back(e->d_name);
+    errno = 0;
   }
+  const bool complete = errno == 0;
   ::closedir(d);
-  return true;
+  return complete;
 }
 
 bool LittleFsStorage::format() {

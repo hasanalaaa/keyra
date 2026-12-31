@@ -6,6 +6,32 @@ All notable changes to Keyra are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- **A factory reset armed from the network while Keyra is locked ends when you unlock**, and it can only wipe a
+  vault that is still locked. Before, your next button press could have approved it.
+- **A failed flash read while listing files is an error, not the end of the list.** The one-time move of the
+  vault on 16 MB boards could otherwise copy part of it and erase the rest.
+- **Restore asks for memory as it needs it**, not for the largest possible vault at once, which boards without
+  PSRAM do not have.
+- **Locking no longer waits for a slow restore upload or backup download.**
+- **A long press can always lock.** Software that repeats a passkey request after each refusal kept the button
+  busy; the second long press within 30 seconds now also locks.
+- **Recovery with the printed key** no longer keeps a passphrase cost that was lowered on the flash chip.
+- **Passkeys:** the signature counter survives a lost settings partition before the first 1024 signatures; an
+  unreadable PIN record no longer counts as "no PIN"; a failed registration keeps the old passkey; a request
+  naming only unknown credential types matches nothing.
+- **Tags:** the rate limit holds for all 16 (it stopped working at 10).
+- **Network:** routes that need no session take at most 8 KB, and a home router that gives Keyra the address
+  192.168.4.1 no longer makes home clients look like clients of Keyra's own Wi-Fi.
+- **Browser extension:** in Chrome and Edge, a page can no longer cover Keyra's menu and lead your click to a
+  login you do not see.
+
+### Fixed
+
+- The backup button no longer stays disabled when the settings request fails.
+- Signing in with several passkeys on one site works after a slow unlock and press.
+
 ## [0.4.7] - 2026-11-22
 
 Highlights:

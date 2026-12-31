@@ -200,6 +200,16 @@ void Machine::dropSessionItems() {
   if (kind_ == Kind::Type || sessionOp) clearSlotLocked();
 }
 
+bool Machine::withdrawUnowned(Op op) {
+  std::lock_guard<std::mutex> lock(mu_);
+  const int64_t now = now_();
+  expireLocked(now);
+  if (kind_ != Kind::Presence || op_ != op || !owner_.empty()) return false;
+  recordOpLocked(op_, OpCode::Cancelled, now);
+  clearSlotLocked();
+  return true;
+}
+
 void Machine::setLinkReady(bool ready) {
   std::lock_guard<std::mutex> lock(mu_);
   linkReady_ = ready;

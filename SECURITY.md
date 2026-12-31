@@ -120,8 +120,10 @@ off needs a button press, because it changes who can reach the device.
 - **Denial of service from the home network.** While Keyra is locked, any
   device there can request a factory reset (it must work for a forgotten
   passphrase), which waits for a button press that you can refuse with a long
-  press. While it is unlocked, only a signed-in browser can (SPEC §5), so a
-  stranger cannot arm a wipe right after your own press.
+  press. Unlocking withdraws any such request, and a reset armed while locked
+  can only wipe a still-locked Keyra, so your own unlock and the press that
+  follows it can never be what approves a stranger's wipe. While Keyra is
+  unlocked, only a signed-in browser can arm a reset at all (SPEC §5).
 
 ### Forgotten passphrase and the recovery key
 
@@ -146,8 +148,15 @@ differs is whether you made a **recovery key** beforehand.
 - **The recovery key is as powerful as the passphrase.** Anyone who has the key
   and the device can open the vault, so keep the printed kit (or the split
   shares the app can make in the browser) somewhere safe, never in a photo or
-  online. Removing the key makes printed kits useless. A flash dump alone does
-  not weaken anything: 160 random bits cannot be guessed.
+  online. A flash dump alone does not weaken anything: 160 random bits cannot
+  be guessed.
+- **Removing the recovery key or changing the passphrase works on Keyra, not
+  against a copy of its flash.** Keyra stops accepting the old one at once, but
+  the vault's data key stays the same and its old wrapped copy can remain in
+  unused flash blocks. Someone with the old passphrase or a printed kit *and* a
+  flash dump can still open the vault, including accounts saved later. If an old
+  secret leaked, make a backup, factory reset (it erases every block) and
+  restore.
 
 ## Cryptographic design
 
@@ -328,7 +337,8 @@ exact key formats and the list of what is implemented are in
 - **Locked means no signatures.** While locked, requests wait up to 30 s for you
   to unlock from the phone, then fail.
 - **Presence.** A short press while the light double-blinks white approves one
-  request; a long press refuses it. Nothing is signed by a credential without
+  request; a long press refuses it, and a second one within 30 s also locks
+  Keyra, so software that keeps asking cannot stop you from locking. Nothing is signed by a credential without
   that press: a browser's silent `up: false` probe learns only whether the
   credential is there (its answer is signed by a throwaway key), `hmac-secret`
   is refused without presence, and U2F "don't enforce presence" still waits
@@ -503,10 +513,13 @@ so you can decide for yourself.
   the device (phone, cloud, mail) can be attacked offline on GPUs. Use a long,
   unique backup passphrase (the minimum is 12 characters; four or more random
   words are better) and keep the file where you keep other secrets.
-- **`/api/state` answers anyone who can reach Keyra.** It shows the home
-  Wi-Fi name, Keyra's IP and signal strength, and the name of the operation
-  waiting for the button (for example `token_create` or `factory_reset`), but
-  never an account title or a secret.
+- **`/api/state` answers anyone who can reach Keyra**, but a client with no
+  session, reaching Keyra over the home network, sees only whether it is set up,
+  locked and busy, and the name of a button operation that belongs to nobody
+  (setup, factory reset, trusting a browser). The home Wi-Fi name, Keyra's IP
+  and MAC, the signal strength and the name of any other waiting operation
+  (for example `token_create`) go only to a signed-in session, or to a client
+  on Keyra's own Wi-Fi. No account title or secret is ever shown.
 - **Sealed records have no rollback protection.** `tokens.bin`, `tags.bin`
   and the counter records are bound to their path, not to a version. Someone
   who can write the flash can put back an older copy: a revoked token works
@@ -527,16 +540,20 @@ so you can decide for yourself.
   update signed with the key its running firmware was signed with. Whoever
   holds it can make firmware every Keyra installs (still only after a press on
   each device); losing it means updates by USB only. Key rotation is not
-  implemented. The maintainer keeps the key off the repository and offline:
-  on an encrypted volume that is mounted only to sign a release, with at least
-  two encrypted copies on separate offline media (for example two USB drives in
-  different places) and the passphrase stored apart from them; the key is never
-  copied to a CI runner or a cloud service. A leaked key would be announced in
-  a security advisory.
+  implemented. The key is not in the repository and CI never sees it; releases
+  are signed on the maintainer's own computer. It should live on an encrypted
+  volume that is mounted only to sign a release, with two encrypted copies on
+  separate offline media and the passphrase stored apart from them. Nothing in
+  this project enforces or proves that, so your trust in updates is also trust
+  in that computer. A leaked key would be announced in a security advisory.
 - **Denial of service** stays out of scope: one HTTP server task serves every
   client, so a flood from the network slows Keyra down. Unknown tokens and tags
   are now refused before any flash read or decryption (SPEC §17, §18), which
-  removes the cheapest such flood.
+  removes the cheapest such flood. Two cheaper nuisances remain: wrong
+  passphrases from any device on the network count towards the same delay as
+  yours (up to 15 minutes, also for the recovery key), and a home network that
+  uses 192.168.4.x clashes with Keyra's own Wi-Fi address, which can stop its
+  clock sync and updates.
 
 ## Optional hardening (not enabled by default)
 

@@ -39,6 +39,7 @@ const DEMO_PASSPHRASE = 'keyra demo vault';
 const EXPIRY_MS = 60000;
 const KDF_MS = 450; // the device spends ≈1.2 s; keep the mock snappy but visibly async
 const MAX_BODY = 64 * 1024;
+const MAX_OPEN_BODY = 8 * 1024; // http.hpp kMaxOpenBody: routes that need no session
 const MAX_RESTORE_BODY = 2 * 1024 * 1024;
 const MAX_IMAGE = 3 * 1024 * 1024; // one app partition (SPEC §14)
 const SEED_ENTRIES = Math.max(0, Math.floor(Number(process.env.MOCK_ENTRIES) || 0));
@@ -353,6 +354,14 @@ function dropSessionItems() {
     endCancelled(s);
     machine.slot = null;
   }
+}
+
+// Machine::withdrawUnowned: a factory reset somebody armed while Keyra was locked ends at the unlock.
+function withdrawStrangersReset() {
+  const s = machine.slot;
+  if (s?.kind !== 'presence' || s.op !== 'factory_reset' || s.owner) return;
+  endCancelled(s);
+  machine.slot = null;
 }
 
 // ---------- activity log (SPEC §15; firmware keyra_api/src/activity*.cpp) ----------
@@ -1842,6 +1851,7 @@ async function api(req, res, path) {
   const m = match(method, path);
   if (!m) fail(404, 'not_found', 'No such endpoint');
   if (m.notAllowed) fail(405, 'method_not_allowed', 'Method not allowed');
+  if (OPEN.has(m.route) && m.route !== 'factoryReset' && Number(req.headers['content-length'] || 0) > MAX_OPEN_BODY) fail(413, 'too_large', 'Request body too large');
   if (method !== 'GET' && !originAllowed(req) && !(AGENT.has(m.route) && EXT_ORIGIN.test(req.headers.origin))) fail(403, 'csrf', 'Cross-origin request refused');
 
   expire();
@@ -1982,6 +1992,7 @@ async function api(req, res, path) {
       failedBefore = Math.max(0, failures - 1 - (nvsReset ? NVS_ASSUMED : 0)); // throttle() counted this (right) attempt too; the assumed ones are left out
       failures = 0;
       lockedUntil = 0;
+      withdrawStrangersReset();
       const known = knownBrowser(req);
       // SPEC §8.2: right passphrase, unknown browser on the home network → the button first.
       if (via === 'home' && !known) return trustRequest(res, req);
@@ -2003,6 +2014,7 @@ async function api(req, res, path) {
       failedBefore = Math.max(0, failures - 1 - (nvsReset ? NVS_ASSUMED : 0)); // throttle() counted this (right) attempt too; the assumed ones are left out
       failures = 0;
       lockedUntil = 0;
+      withdrawStrangersReset();
       const known = knownBrowser(req);
       if (via === 'home' && !known) return trustRequest(res, req);
       vault.passphrase = next;
@@ -2795,7 +2807,7 @@ async function api(req, res, path) {
           machine.last = null;
           console.log('[mock] factory reset');
         },
-        { tryOnly: true },
+        { tryOnly: !session }, // a signed-in browser owns its request; one made while locked is nobody's
       );
       return exp === null ? busy409() : awaiting(res, exp);
     }

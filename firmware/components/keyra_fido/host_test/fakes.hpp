@@ -107,7 +107,9 @@ class MemAttestation final : public AttestationStore {
 class MemCounter final : public Counter {
  public:
   uint32_t value = 0;
+  bool fail = false;
   bool next(uint32_t& v) override {
+    if (fail) return false;
     v = ++value;
     return true;
   }

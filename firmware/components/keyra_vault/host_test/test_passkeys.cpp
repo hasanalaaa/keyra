@@ -137,6 +137,9 @@ TEST(fido_pin_record_encrypted_known_while_locked_gone_with_reset) {
   r->reboot();
   CHECK((*r)->init() == Status::Ok);
   CHECK((*r)->fidoPinSet());  // locked: only whether one exists
+  r->storage.dead = true;  // unreadable is not "no PIN": that would let anyone set a new one
+  CHECK((*r)->fidoPinSet());
+  r->storage.dead = false;
   CHECK((*r)->fidoPinRead(out) == Status::Locked);
   CHECK((*r)->fidoPinWrite(blob("x")) == Status::Locked);
   CHECK((*r)->unlock(kPass, nullptr) == Status::Ok);

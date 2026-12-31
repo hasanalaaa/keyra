@@ -20,8 +20,7 @@ npm --prefix web run typecheck
 npm --prefix web test
 npm --prefix web run build
 # CI rebuilds the web assets; a diff here means the committed www/ is stale.
-git diff --exit-code -- firmware/components/keyra_api/www \
-  || { echo "firmware/components/keyra_api/www is out of date: commit the rebuilt assets"; exit 1; }
+node web/scripts/verify-www.mjs
 
 step "Website and installer checks"
 node --test site/release.test.mjs

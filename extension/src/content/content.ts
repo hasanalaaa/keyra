@@ -123,13 +123,82 @@ const ours = (n: unknown) => !!host && n === host;
 
 /** A menu or card ignores clicks this long after it appears, so a page cannot slip it under a click. */
 const CLICK_DELAY_MS = 500;
+/** And until the browser has reported it uncovered for this long. */
+const CLEAR_MS = 250;
+/** A report older than this proves nothing: a page can cover the layer, then keep its thread too busy for the next one. */
+const STALE_MS = 250;
+const LOOK_EVERY_MS = 100;
 const shownAt = new WeakMap<Element, { at: number; timer: number }>();
 
-/** `box` just appeared or changed under the pointer. aria-disabled for the delay, which also tells assistive tech (and test runners) to wait. */
+/**
+ * Since when a menu or card has been fully visible; no entry = covered, or not known yet.
+ * A page can lay a popover from inside a shadow root over the layer: openTopLayer() cannot find it, and with
+ * pointer-events:none it is invisible to elementFromPoint (and elementsFromPoint). Only the browser's own
+ * occlusion tracking (Chromium's IntersectionObserver v2) sees it. Firefox has none: see extension/README.md.
+ */
+const clearAt = new WeakMap<Element, number>();
+/** When the browser last measured it as visible (its own time, not when the report was delivered). */
+const seenAt = new WeakMap<Element, number>();
+const sight =
+  'isVisible' in IntersectionObserverEntry.prototype
+    ? new IntersectionObserver(
+        (list) => {
+          for (const e of list as (IntersectionObserverEntry & { isVisible: boolean })[]) {
+            if (!e.isVisible) clearAt.delete(e.target);
+            else {
+              if (!clearAt.has(e.target)) clearAt.set(e.target, e.time);
+              seenAt.set(e.target, e.time);
+            }
+            settle(e.target as HTMLElement);
+          }
+        },
+        { trackVisibility: true, delay: 100 } as IntersectionObserverInit,
+      )
+    : null;
+
+/** Reports come only on a change; asking again every moment keeps them current while a box is open. */
+let looking = 0;
+function look(): void {
+  const open = [menuEl, cardEl].filter((b): b is HTMLElement => !!b?.isConnected);
+  if (!open.length) {
+    clearInterval(looking);
+    looking = 0;
+  }
+  for (const b of open) {
+    sight!.unobserve(b);
+    sight!.observe(b);
+  }
+}
+
+/** Milliseconds until `box` takes clicks: 0 = now, Infinity = not while it is covered. */
+function readyIn(box: Element): number {
+  const now = performance.now();
+  const shown = (shownAt.get(box)?.at ?? Infinity) + CLICK_DELAY_MS - now;
+  // The key only opens the menu, which is checked itself.
+  const clear = !sight || box === keyBtn ? -Infinity : (clearAt.get(box) ?? Infinity) + CLEAR_MS - now;
+  return Math.max(0, shown, clear);
+}
+
+/** aria-disabled until `box` takes clicks, which also tells assistive tech (and test runners) to wait. */
+function settle(box: HTMLElement): void {
+  const shown = shownAt.get(box);
+  if (!shown) return;
+  clearTimeout(shown.timer);
+  const wait = readyIn(box);
+  if (wait === 0) return box.removeAttribute('aria-disabled');
+  box.setAttribute('aria-disabled', 'true');
+  if (wait !== Infinity) shown.timer = window.setTimeout(() => settle(box), Math.ceil(wait));
+}
+
+/** `box` just appeared or changed under the pointer. */
 function fresh(box: HTMLElement): void {
   clearTimeout(shownAt.get(box)?.timer);
-  box.setAttribute('aria-disabled', 'true');
-  shownAt.set(box, { at: performance.now(), timer: window.setTimeout(() => box.removeAttribute('aria-disabled'), CLICK_DELAY_MS) });
+  shownAt.set(box, { at: performance.now(), timer: 0 });
+  if (sight && box !== keyBtn) {
+    sight.observe(box);
+    looking ||= window.setInterval(look, LOOK_EVERY_MS);
+  }
+  settle(box);
 }
 
 /** Moved under the pointer: the delay starts again. */
@@ -160,7 +229,7 @@ function topLayerChanged(): void {
   setTimeout(raise, 0); // after it is shown
 }
 
-/** The layer is where we put it, open, fully visible and on top, and `box` has been shown long enough. */
+/** The layer is where we put it, open, fully visible and on top, and `box` has been shown uncovered long enough. */
 function usable(box: Element | null): boolean {
   if (!host || !box?.isConnected) return false;
   const cs = getComputedStyle(host);
@@ -175,7 +244,8 @@ function usable(box: Element | null): boolean {
     topLayerChanged();
     return false;
   }
-  return performance.now() - (shownAt.get(box)?.at ?? -Infinity) >= CLICK_DELAY_MS;
+  if (sight && box !== keyBtn && performance.now() - (seenAt.get(box) ?? -Infinity) > STALE_MS) return false;
+  return readyIn(box) === 0;
 }
 
 /** True only for a person's click on our layer while it is usable. */

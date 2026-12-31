@@ -14,6 +14,8 @@ uint32_t fromV4Mapped(const uint8_t a[16]) {
 
 Via classify(uint32_t localIp) { return localIp == kApIp ? Via::Ap : Via::Home; }
 
+bool apOwnsAddress(bool apOn, uint32_t homeIp) { return apOn && homeIp != kApIp; }
+
 bool inApSubnet(uint32_t ip) { return (ip & kApMask) == (kApIp & kApMask) && ip != kApIp; }
 
 std::string toString(uint32_t ip) {

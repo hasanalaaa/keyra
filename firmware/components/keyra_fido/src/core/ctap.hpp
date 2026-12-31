@@ -102,7 +102,7 @@ class Authenticator {
   };
 
   uint8_t makeCredential(const uint8_t* p, size_t n, User& user, std::vector<uint8_t>& out);
-  uint8_t getAssertion(const uint8_t* p, size_t n, User& user, int64_t now, std::vector<uint8_t>& out);
+  uint8_t getAssertion(const uint8_t* p, size_t n, User& user, std::vector<uint8_t>& out);
   uint8_t getNextAssertion(int64_t now, std::vector<uint8_t>& out);
   uint8_t getInfo(std::vector<uint8_t>& out);
   uint8_t reset(User& user);

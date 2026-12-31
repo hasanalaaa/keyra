@@ -269,6 +269,15 @@ void residentCredentials() {
   CHECK(r.call(ctap::kGetNextAssertion, {}, v) == ctap::kNotAllowed);
   CHECK(r.user.presenceCalls == 4);
 
+  // The 30 s for the next one run from the answer, not from a request that waited long for its press.
+  r.user.onPresence = [&] { r.user.uptime = 40000; };
+  CHECK(r.call(ctap::kGetAssertion, getReq("example.com", cdh(5), {}), v) == ctap::kOk);
+  r.user.onPresence = nullptr;
+  const uint8_t next = ctap::kGetNextAssertion;
+  CHECK(r.auth.cbor(&next, 1, r.user, 41000, r.cid)[0] == ctap::kOk);
+  CHECK(r.call(ctap::kGetAssertion, getReq("example.com", cdh(5), {}), v) == ctap::kOk);
+  CHECK(r.auth.cbor(&next, 1, r.user, 40000 + 30001, r.cid)[0] == ctap::kNotAllowed);
+
   // Same RP + user handle replaces the passkey.
   r.user.unix = 300;
   AuthData a4;
@@ -286,6 +295,16 @@ void residentCredentials() {
   }
   CHECK(r.call(ctap::kGetAssertion, getReq("example.com", cdh(6), {a1.credId}), v) == ctap::kNoCredentials);
   CHECK(r.call(ctap::kGetAssertion, getReq("nobody.example", cdh(6), {}), v) == ctap::kNoCredentials);
+
+  // An allow list with only other credential types matches nothing.
+  {
+    cbor::Writer w;
+    w.map(3);
+    w.uint(1), w.text("example.com");
+    w.uint(2), w.bytes(cdh(6));
+    w.uint(3), w.array(1), w.map(2), w.text("id"), w.bytes(a1.credId), w.text("type"), w.text("other");
+    CHECK(r.call(ctap::kGetAssertion, w.out, v) == ctap::kNoCredentials);
+  }
 
   // GetNextAssertion without a preceding GetAssertion.
   CHECK(r.call(ctap::kGetNextAssertion, {}, v) == ctap::kNotAllowed);
@@ -342,6 +361,23 @@ void noSignatureAfterLock() {
     r.store.open = true;
     CHECK(r.store.recs.size() == stored && r.counter.value == counter);
   }
+}
+
+// Registering again on the same site replaces the passkey, but only once the
+// site can really get the new one.
+void failedRegistrationKeepsTheOldPasskey() {
+  Rig r;
+  MakeOpts o;
+  o.rk = true;
+  AuthData old;
+  CHECK(make(r, cdh(1), o, old));
+  r.counter.fail = true;
+  Value v;
+  CHECK(r.call(ctap::kMakeCredential, makeReq(cdh(2), o), v) == ctap::kOther);
+  r.counter.fail = false;
+  CHECK(r.call(ctap::kGetAssertion, getReq("example.com", cdh(3), {old.credId}), v) == ctap::kOk);
+  CHECK(verifyEs256(old.pub, cat(v.find(2)->str, cdh(3)), v.find(3)->str));
+  CHECK(r.store.recs.size() == 1);
 }
 
 void storeFull() {
@@ -647,6 +683,7 @@ int main() {
   excludeList();
   residentCredentials();
   noSignatureAfterLock();
+  failedRegistrationKeepsTheOldPasskey();
   storeFull();
   presenceOutcomes();
   malformedRequests();

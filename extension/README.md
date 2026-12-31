@@ -136,9 +136,11 @@ computer on Keyra's own Wi‑Fi.
   it. Only the e2e build opens it for the test runner. Against clickjacking its
   buttons act only on a trusted click that lands on the layer while it is open
   and fully visible, not within 500 ms of it appearing; a page that rewrites
-  the layer's style closes it. A page could still cover it with its own
-  element that lets clicks through (`pointer-events: none`): check the card
-  before you press Keyra's button, which shows the login on its phone screen.
+  the layer's style closes it. In Chrome and Edge a menu or card also takes no
+  clicks while the browser reports it covered, including by an element that lets
+  clicks through (`pointer-events: none`). Firefox has no such report, so a page
+  could still cover it there: check the login on Keyra's phone screen before you
+  press the button.
 
 ## Development
 

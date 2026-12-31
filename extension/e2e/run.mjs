@@ -355,6 +355,59 @@ async function functional() {
   check(await searchOpen(cj2), 'and once Keyra is back on top, a click works again');
   await cj2.close();
 
+  // The same from inside a shadow root, where the page's popover cannot be found by a selector.
+  const cj5 = await openSite(b, at('evil.example', '/login'));
+  await openMenuOn(cj5);
+  const covered = menu(cj5).locator('.item', { hasText: 'Other login…' });
+  const [px, py] = await centre(covered);
+  await cj5.evaluate(() => {
+    const o = document.createElement('div');
+    o.id = 'cover';
+    o.style.position = 'fixed'; // must not shift the page: the menu would move from under the click
+    document.body.append(o);
+    const d = document.createElement('div');
+    d.popover = 'manual';
+    d.style.cssText = 'pointer-events:none;inset:0;width:100vw;height:100vh';
+    o.attachShadow({ mode: 'closed' }).append(d);
+    d.showPopover();
+  });
+  await sleep(900); // well past the click delay: it must stay blocked for as long as it is covered
+  await cj5.mouse.click(px, py);
+  await sleep(200);
+  check(!(await searchOpen(cj5)), 'a popover inside a shadow root over the menu keeps it from taking clicks');
+  await cj5.evaluate(() => document.querySelector('#cover').remove());
+  await cj5.mouse.click(px, py);
+  await sleep(100);
+  check(!(await searchOpen(cj5)), 'nor right after it is uncovered');
+  await sleep(700);
+  await cj5.mouse.click(px, py);
+  check(await searchOpen(cj5), 'and a click works again once it has been visible for a moment');
+  await cj5.close();
+
+  // Covered, then the page's thread kept busy so no report arrives, and the cover gone before the click is handled.
+  const cj6 = await openSite(b, at('evil.example', '/login'));
+  await openMenuOn(cj6);
+  const [bx, by] = await centre(menu(cj6).locator('.item', { hasText: 'Other login…' }));
+  const busy = cj6.evaluate(async () => {
+    const o = document.createElement('div');
+    o.style.position = 'fixed';
+    document.body.append(o);
+    const d = document.createElement('div');
+    d.popover = 'manual';
+    d.style.cssText = 'pointer-events:none;inset:0;width:100vw;height:100vh';
+    o.attachShadow({ mode: 'closed' }).append(d);
+    addEventListener('pointerdown', () => o.remove(), { capture: true, once: true });
+    d.showPopover();
+    await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))); // painted once
+    for (const end = performance.now() + 900; performance.now() < end; );
+  });
+  await sleep(350);
+  await cj6.mouse.click(bx, by);
+  await busy;
+  await sleep(100);
+  check(!(await searchOpen(cj6)), 'nor can a page hide the cover from the check by keeping its thread busy');
+  await cj6.close();
+
   const cj3 = await openSite(b, at('evil.example', '/login'));
   await openMenuOn(cj3);
   await cj3.evaluate(() => {

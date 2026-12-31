@@ -95,6 +95,7 @@ class Store {
 class RateLimit {
  public:
   static constexpr size_t kMax = 10;
+  static constexpr size_t kMaxKeys = 16;
   static constexpr int64_t kWindowMs = 10000;
   // True and counted when allowed; else false with the wait in retryAfterMs.
   bool allow(uint32_t key, int64_t nowMs, int64_t& retryAfterMs);
@@ -108,7 +109,9 @@ class RateLimit {
     size_t count = 0, next = 0;
     int64_t lastMs = 0;
   };
-  std::array<Bucket, kMaxTokens + 1> buckets_{};
+  // One per key, or cycling through more keys would evict each count before it matters:
+  // handlers_tags.cpp uses this for up to 16 tags (checked there), plus the shared key 0.
+  std::array<Bucket, kMaxKeys + 1> buckets_{};
 };
 
 }  // namespace keyra::api::tokens

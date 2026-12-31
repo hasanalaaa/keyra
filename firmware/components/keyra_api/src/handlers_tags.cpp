@@ -33,6 +33,7 @@ struct LastTap {
 std::mutex g_mu;  // the stored record's read-modify-write, the maps below
 // Taps per tag id; key 0 = every unknown tag, wrong secret or wrong MAC together.
 tokens::RateLimit g_rate;
+static_assert(tokens::RateLimit::kMaxKeys >= tags::kMaxTags);
 std::map<uint32_t, LastTap> g_last;
 std::map<uint32_t, std::string> g_names;  // for state.pending.by, without a vault read per poll
 

@@ -69,6 +69,7 @@ std::optional<Config> g_wantAp;
 std::optional<Home> g_wantHome;
 std::shared_ptr<ScanJob> g_scan;
 Status g_status;
+uint32_t g_homeAddr = 0;  // g_status.homeIp as a number
 std::atomic<int64_t> g_syncedAt{0};
 
 // ---- start() once, then net task only ----
@@ -457,7 +458,8 @@ void publish() {
   g_status.homeEnabled = g_home.enabled;
   g_status.homeSsid = g_home.enabled ? g_home.ssid : std::string();
   g_status.homeConnected = g_link.up();
-  g_status.homeIp = g_link.up() && g_ip ? toString(g_ip) : std::string();
+  g_homeAddr = g_link.up() ? g_ip : 0;
+  g_status.homeIp = g_homeAddr ? toString(g_homeAddr) : std::string();
   g_status.rssi = g_link.up() ? g_rssi : 0;
   g_status.homeError = g_home.enabled && !g_link.up() ? g_homeError : HomeError::None;
   g_status.lastReason = g_lastReason;
@@ -676,7 +678,9 @@ Via viaForSocket(int fd) {
         local = Via::Ap;
     }
   }
-  return local == Via::Ap && peerOnAp(fd) ? Via::Ap : Via::Home;
+  if (local != Via::Ap || !peerOnAp(fd)) return Via::Home;
+  std::lock_guard<std::mutex> lock(g_mu);
+  return apOwnsAddress(g_status.apOn, g_homeAddr) ? Via::Ap : Via::Home;
 }
 
 bool timeSynced() {
