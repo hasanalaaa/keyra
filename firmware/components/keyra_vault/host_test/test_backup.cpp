@@ -97,7 +97,41 @@ TEST(round_trip_into_fresh_vault) {
   dst->reboot();
   CHECK((*dst)->init() == Status::Ok && (*dst)->unlock(kPass, nullptr) == Status::Ok);
   got = sorted(*dst->v);
+  CHECK(want.size() == got.size());
   for (size_t i = 0; i < want.size() && i < got.size(); ++i) CHECK(same(want[i], got[i]));
+}
+
+TEST(interrupted_backup_copy_preserves_existing_data_and_allows_retry) {
+  auto src = Rig::ready();
+  Entry incoming = sample("حساب جديد");
+  CHECK((*src)->put(incoming) == Status::Ok);
+  std::string file;
+  CHECK((*src)->exportBackup(kBackupPass, file) == Status::Ok);
+
+  for (bool replace : {false, true}) {
+    auto dst = Rig::ready();
+    Entry existing = sample("حساب محلي");
+    CHECK((*dst)->put(existing) == Status::Ok);
+    const auto snapshot = dst->storage.files;
+    size_t added = 0, updated = 0;
+    for (size_t length : {size_t{1}, file.size() / 2, file.size() - 1}) {
+      const auto partial = file.substr(0, length);
+      CHECK((*dst)->checkBackup(kBackupPass, partial, replace) != Status::Ok);
+      CHECK((*dst)->importBackup(kBackupPass, partial, replace, &added, &updated) != Status::Ok);
+      CHECK(added == 0 && updated == 0 && dst->storage.files == snapshot);
+    }
+    dst->reboot();
+    CHECK((*dst)->init() == Status::Ok && (*dst)->unlock(kPass, nullptr) == Status::Ok);
+    Entry read;
+    CHECK((*dst)->get(existing.id, read) == Status::Ok && same(existing, read));
+    CHECK((*dst)->importBackup(kBackupPass, file, replace, &added, &updated) == Status::Ok);
+    dst->reboot();
+    CHECK((*dst)->init() == Status::Ok && (*dst)->unlock(kPass, nullptr) == Status::Ok);
+    const auto all = sorted(*dst->v);
+    CHECK(all.size() == (replace ? 1u : 2u));
+    CHECK(std::any_of(all.begin(), all.end(), [&](const Entry& e) { return same(e, incoming); }));
+    if (!replace) CHECK((*dst)->get(existing.id, read) == Status::Ok && same(existing, read));
+  }
 }
 
 TEST(merge_vs_replace) {

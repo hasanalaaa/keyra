@@ -1895,9 +1895,12 @@ async function api(req, res, path) {
   switch (m.route) {
     case 'state': {
       const stateRid = requestIdOf(new URL(req.url, 'http://keyra').searchParams.get('requestId'));
-      const s = machine.slot;
+      const visible = (op) => session || ['setup', 'factory_reset', 'trust_browser'].includes(op);
+      const s = visible(machine.slot?.op) ? machine.slot : null;
       return send(res, 200, {
-        device: { ...device, name: settings.deviceName, powerDip: process.env.MOCK_POWER_DIP === '1' },
+        storageReady: process.env.MOCK_STORAGE_ERROR !== '1',
+        device: { ...device, name: session || via === 'ap' ? settings.deviceName : 'Keyra',
+          mac: session || via === 'ap' ? device.mac : '', powerDip: process.env.MOCK_POWER_DIP === '1' },
         initialized: vault !== null,
         unlocked,
         session,
@@ -1923,15 +1926,15 @@ async function api(req, res, path) {
         last: session && machine.last ? { ...machine.last, at: Date.now() - machine.last.at } : null,
         presence: {
           awaiting: s?.kind === 'presence',
-          op: s?.kind === 'presence' ? s.op : machine.running,
+          op: s?.kind === 'presence' ? s.op : visible(machine.running) ? machine.running : null,
           expiresIn: s?.kind === 'presence' ? s.deadline - Date.now() : 0,
-          result: machine.opResult
+          result: machine.opResult && visible(machine.opResult.op)
             ? { op: machine.opResult.op, ok: machine.opResult.code === 'done', code: machine.opResult.code, at: Date.now() - machine.opResult.at }
             : null,
         },
         net: {
-          ap: { on: !(settings.apMode === 'fallback' && homeLink.connected), ssid: settings.wifiSsid || defaultSsid(), clients: via === 'ap' ? 1 : 0 },
-          home: settings.homeWifi.enabled
+          ap: { on: !(settings.apMode === 'fallback' && homeLink.connected), ssid: session || via === 'ap' ? settings.wifiSsid || defaultSsid() : '', clients: session && via === 'ap' ? 1 : 0 },
+          home: session && settings.homeWifi.enabled
             ? { enabled: true, connected: homeLink.connected, ssid: settings.homeWifi.ssid, ip: homeLink.ip, rssi: homeLink.rssi, error: homeLink.connected ? '' : homeLink.error }
             : null,
           via,
@@ -1945,6 +1948,8 @@ async function api(req, res, path) {
     }
 
     case 'setup': {
+      if (process.env.MOCK_STORAGE_ERROR === '1') fail(503, 'storage', 'Vault storage unavailable');
+      if (!vault && via !== 'ap') fail(403, 'setup_ap_only', 'Connect to the device access point for setup');
       if (vault) fail(409, 'already_initialized', 'Keyra is already set up');
       adoptClock(req, true); // an empty Keyra: nothing a wrong clock could harm yet
       const passphrase = str(b, 'passphrase');
@@ -2959,6 +2964,7 @@ async function mockControl(req, res, path) {
   } catch {
     return send(res, 400, { error: 'invalid', message: 'Body must be a JSON object' });
   }
+  if (path === '/__mock/busy') return send(res, 200, { busy: !!machine.running });
   if (path === '/__mock/button' && (b.press === 'short' || b.press === 'long')) {
     const what = press(b.press);
     console.log(`[mock] button ${b.press}: ${what}`);
@@ -3011,8 +3017,8 @@ const server = createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, () => {
-  console.log(`Keyra mock on http://localhost:${PORT}`);
+server.listen(PORT, process.env.MOCK_BIND, () => {
+  console.log(`Keyra mock on http://localhost:${server.address().port}`);
   console.log(FRESH ? '  uninitialized (onboarding)' : `  seeded vault · passphrase: "${DEMO_PASSPHRASE}"`);
   if (AUTO_BUTTON) console.log('  auto-approving the button after 3 s');
 });

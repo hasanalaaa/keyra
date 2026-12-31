@@ -1,4 +1,4 @@
-# Keyra partition table: 8 MB baseline (SPEC §7); a 16 MB board simply leaves the tail unused.
+# Keyra partition table: 8 MB baseline (SPEC §7); the upper 8 MiB may hold a migrated vault on 16 MB boards (SPEC §6.1).
 # Name,   Type, SubType,  Offset,   Size
 nvs,      data, nvs,      0x9000,   24K
 otadata,  data, ota,      0xF000,   8K

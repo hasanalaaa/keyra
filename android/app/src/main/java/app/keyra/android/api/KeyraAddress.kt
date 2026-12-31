@@ -11,7 +11,7 @@ import java.net.URISyntaxException
 object KeyraAddress {
     const val DEFAULT = "http://keyra.local"
 
-    /** "http://host[:port]" for a valid address, or null. */
+    /** Normalized address with an optional local HTTPS leaf pin, or null. */
     fun normalize(input: String): String? {
         var s = input.trim()
         if (s.isEmpty()) return null
@@ -24,11 +24,16 @@ object KeyraAddress {
         val scheme = uri.scheme?.lowercase() ?: return null
         if (scheme != "http" && scheme != "https") return null
         val host = uri.host?.lowercase()?.trimEnd('.') ?: return null
-        if (host.isEmpty() || uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) return null
+        if (host.isEmpty() || uri.rawUserInfo != null || uri.rawQuery != null) return null
         if (!(uri.rawPath.isNullOrEmpty() || uri.rawPath == "/")) return null
         if (scheme == "http" && !isLocalHost(host)) return null
+        if (uri.port != -1 && uri.port !in 1..65535) return null
+        val suffix = uri.rawFragment?.let {
+            if (scheme != "https" || !isLocalHost(host) || !it.matches(Regex("sha256=[a-f0-9]{64}"))) return null
+            "#$it"
+        }.orEmpty()
         val port = if (uri.port == -1) "" else ":${uri.port}"
-        return "$scheme://$host$port"
+        return "$scheme://$host$port$suffix"
     }
 
     fun isLocalHost(rawHost: String): Boolean {

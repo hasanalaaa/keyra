@@ -37,6 +37,10 @@ std::optional<keyra::api::NvsErased> initNvs() {
   esp_err_t err = nvs_flash_init();
   std::optional<keyra::api::NvsErased> erased;
   if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+#ifdef KEYRA_PROVISIONED
+    // The only copy of the local TLS identity may be here. Do not auto-erase.
+    ESP_ERROR_CHECK(err);
+#endif
     ESP_LOGE(TAG, "NVS unusable (%s); erasing it", esp_err_to_name(err));
     erased = err == ESP_ERR_NVS_NEW_VERSION_FOUND ? keyra::api::NvsErased::NewVersion
                                                    : keyra::api::NvsErased::NoFreePages;
@@ -100,7 +104,7 @@ extern "C" void app_main() {
   // (flash/mount) error counts as healthy: going back cannot fix the hardware.
   keyra::api::confirmBoot(vs == keyra::vault::Status::Ok || vs == keyra::vault::Status::NotInitialized ||
                           vs == keyra::vault::Status::StorageError);
-  ESP_LOGI(TAG, "Keyra up: http://keyra.local (internal heap free %u, largest block %u)",
+  ESP_LOGI(TAG, "Keyra up (internal heap free %u, largest block %u)",
            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
            static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
 }

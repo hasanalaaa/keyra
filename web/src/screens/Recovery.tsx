@@ -212,7 +212,7 @@ function KitView({ keyText, created, device, lang, onDone }: { keyText: string; 
         createPortal(
         <div class="print-kit" aria-hidden="true">
           {printing === 'kit' ? (
-            <KitPage title={t('kitHeading')} device={device} date={date} code={keyText} steps={[t('kitStep1'), t('kitStep2'), t('kitStep3')]} />
+            <KitPage title={t('kitHeading')} device={device} date={date} code={keyText} steps={[t('kitStep1', { origin: location.protocol + '//keyra.local' }), t('kitStep2'), t('kitStep3')]} />
           ) : (
             shares?.map((s, i) => (
               <KitPage

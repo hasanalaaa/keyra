@@ -8,7 +8,7 @@ plugs it into python-fido2's own CTAPHID client, WebAuthn client and server,
 so framing, CBOR, signatures and attestation are checked by an independent
 implementation.
 
-    python3 -m venv .venv && .venv/bin/pip install fido2
+    python3 -m venv .venv && .venv/bin/pip install fido2==2.3.0
     .venv/bin/python tools/fido_harness.py <build>/keyra_fido/fido_harness
 """
 import subprocess
@@ -24,7 +24,7 @@ from fido2.ctap1 import Ctap1
 from fido2.ctap2 import Ctap2
 from fido2.hid import CtapHidDevice
 from fido2.hid.base import CtapHidConnection, HidDescriptor
-from fido2.server import Fido2Server
+from fido2.server import Fido2Server, reject_cross_origin
 from fido2.webauthn import AttestedCredentialData
 
 AAGUID = "b722a2aa-5acc-4835-9c91-5fa93812679d"
@@ -120,7 +120,8 @@ def main(path):
         check("getInfo versions", info.versions == ["U2F_V2", "FIDO_2_0"])
         check("getInfo aaguid", str(info.aaguid) == AAGUID)
         check("getInfo options rk/up/uv", info.options.get("rk") and info.options.get("up") and info.options.get("uv")
-              and info.options.get("plat") is False and "clientPin" not in info.options)
+              and info.options.get("plat") is False and info.options.get("clientPin") is False)
+        check("getInfo PIN/UV protocols, preferred first", info.pin_uv_protocols == [2, 1])
 
         # authenticatorReset is accepted only right after power-up.
         if time.monotonic() - started < 9:
@@ -128,7 +129,7 @@ def main(path):
             check("reset within 10 s of power-up", True)
 
         server = Fido2Server({"id": "example.com", "name": "Example"}, attestation="direct",
-                             verify_attestation=verify_self_attestation)
+                             verify_attestation=verify_self_attestation, verify_top_origin=reject_cross_origin)
         client = Fido2Client(dev, DefaultClientDataCollector(ORIGIN), user_interaction=Prompt())
 
         # 1. Second-factor credential (non-discoverable), UV discouraged.

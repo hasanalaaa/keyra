@@ -46,6 +46,9 @@ export function App() {
         {app.online && <Spinner size={24} />}
       </div>
     );
+  } else if (d.storageReady === false) {
+    screen = <main class="card pad"><h1>Keyra</h1><p role="alert">{t('storageUnavailable')}</p></main>;
+    banner = false;
   } else if (route.name === 'setup' && (!d.initialized || setupInProgress())) {
     screen = <Setup step={route.step} />;
     banner = false; // the setup screens explain the Wi-Fi restart themselves
@@ -58,10 +61,10 @@ export function App() {
   }
 
   useEffect(() => {
-    if (!d) return;
+    if (!d || d.storageReady === false) return;
     if (!d.initialized && route.name !== 'welcome' && route.name !== 'setup') replace('/welcome');
     else if (d.initialized && app.authed && ['welcome', 'setup', 'unlock'].includes(route.name)) replace('/');
-  }, [d?.initialized, app.authed, route.name]);
+  }, [d?.initialized, d?.storageReady, app.authed, route.name]);
 
   return (
     <>

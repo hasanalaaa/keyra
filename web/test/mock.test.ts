@@ -63,6 +63,13 @@ class Browser {
   async revealWithPress(id: number): Promise<Reply> {
     const first = await this.call('POST', `/entries/${id}/reveal`);
     expect(first.status).toBe(202);
+    const anon = new Browser();
+    const state = (await anon.call('GET', '/state')).body;
+    expect(state.storageReady).toBe(true);
+    expect(state.presence).toMatchObject({ awaiting: false, op: null, result: null });
+    expect(state.net.home).toBeNull();
+    expect(state.net.ap.clients).toBe(0);
+    expect((await this.call('GET', '/state')).body.presence.op).toBe('reveal');
     await press();
     return this.call('POST', `/entries/${id}/reveal`);
   }
@@ -73,11 +80,11 @@ async function press(kind: 'short' | 'long' = 'short'): Promise<string> {
   const r = await fetch(`${base}/__mock/button`, { method: 'POST', body: JSON.stringify({ press: kind }) });
   const result = ((await r.json()) as { result: string }).result;
   for (let i = 0; i < 100; i++) {
-    const s = (await (await fetch(`${base}/api/state`)).json()) as { presence: { awaiting: boolean; op: string | null } };
-    if (!s.presence.awaiting && s.presence.op === null) break;
+    const s = await (await fetch(`${base}/__mock/busy`, { method: 'POST' })).json() as { busy: boolean };
+    if (!s.busy) return result;
     await new Promise((res) => setTimeout(res, 50));
   }
-  return result;
+  throw new Error('Mock did not finish the approved operation');
 }
 
 /** Withdraws whatever waits for the button (a long press), so the next test starts clean. */

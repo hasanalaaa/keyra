@@ -1,0 +1,323 @@
+Keyra | 2026-12-31 | macOS arm64 | local verification extracts
+BASE 49ed5871c11208d4194336e596477e43c70c3538 | main = origin HEAD = v0.4.7
+USB | passive descriptors only | Keyra Key | 303a:8000 | bcd 0110 | HID 0001:0006 and f1d0:0001
+No USB reports sent. No installation, signing, unlock or private backup read.
+
+GitHub release asset digests (v0.4.7)
+boards.json 4511 de4218644d3b5df15dfacb0391b31aa1c497215b7cf11443a328aefaf80fbd4a OK
+bootloader.bin 14192 3b040b8b2c72e850d964724e7680a3953819509c2413a08817bb5746892cfabc OK
+flash-offsets.txt 296 2e25d0673a35a3c51fa9cec1cf23a4955056baa75d5d768c05144cf3cbb88dfc OK
+keyra-firmware-atoms3-lite.bin 1708032 472e01947f4625b28753da733eb14cbee6fd1ea5b88caa2999ad502468e12d1f OK
+keyra-firmware-atoms3u.bin 1708032 15852425bfcc8281867f9cb342abf1e202a0704b6f79f832359c8d9dcfa99656 OK
+keyra-firmware-devkitc1-v10.bin 1773568 c6f7e4520ca3710e9b19faa4d9543a89c30ba226330d43e8306299a75bf27eb6 OK
+keyra-firmware-keyra-stick.bin 1708032 2a98547e78b0e8b1e053ea817c7647e06eb7f3a07f438869b1a840e9819efce2 OK
+keyra-firmware-tinys3.bin 1773568 fd5d2cf582f3d95e7ddf87f63a91ba914cb31b7e4660f6002d9c87d6bbcc850d OK
+keyra-firmware-xiao-esp32s3.bin 1708032 f5ec1590b785169acf323e0b749ff6dedce6bd29a58b78eaeb1db363f7963680 OK
+keyra-firmware-yd-esp32-s3.bin 1773568 2effbf0019dd9d55091aa81aa33caf41d4e36a6646c77b7d5b53e4ab660abcb9 OK
+keyra-firmware.bin 1773568 5c3b1936cbcb2c2c0105927df412a19b866a8e9af570d8ec1e80030a684724e4 OK
+ota_data_initial.bin 8192 7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f OK
+partition-table.bin 3072 aac3ba082e42400a02adc04562951b73abe28221d455006b9e58dd71bbd1ea7b OK
+SHA256SUMS 1033 28ddbb19ac14d6257385ff9f6584fa50987c15bf85271ec032fd57266bffe376 OK
+
+shasum -a 256 -c SHA256SUMS
+./bootloader.bin: OK
+./keyra-firmware-atoms3-lite.bin: OK
+./keyra-firmware-atoms3u.bin: OK
+./keyra-firmware-devkitc1-v10.bin: OK
+./keyra-firmware-keyra-stick.bin: OK
+./keyra-firmware-tinys3.bin: OK
+./keyra-firmware-xiao-esp32s3.bin: OK
+./keyra-firmware-yd-esp32-s3.bin: OK
+./keyra-firmware.bin: OK
+./ota_data_initial.bin: OK
+./partition-table.bin: OK
+
+Signature verification | espsecure 5.3.1 | public verification key in v0.4.5 YD image
+Continuity only. No independent root of trust or bootloader signature asserted.
+keyra-firmware-atoms3-lite.bin
+Signature block 0 verification successful using the supplied key (RSA).
+keyra-firmware-atoms3u.bin
+Signature block 0 verification successful using the supplied key (RSA).
+keyra-firmware-devkitc1-v10.bin
+Signature block 0 verification successful using the supplied key (RSA).
+keyra-firmware-keyra-stick.bin
+Signature block 0 verification successful using the supplied key (RSA).
+keyra-firmware-tinys3.bin
+Signature block 0 verification successful using the supplied key (RSA).
+keyra-firmware-xiao-esp32s3.bin
+Signature block 0 verification successful using the supplied key (RSA).
+keyra-firmware-yd-esp32-s3.bin
+Signature block 0 verification successful using the supplied key (RSA).
+keyra-firmware.bin
+Signature block 0 verification successful using the supplied key (RSA).
+keyra-firmware-yd-esp32-s3.bin
+Signature block 0 verification successful using the supplied key (RSA).
+Last YD line is the v0.4.5 reference image.
+
+Local unsigned builds | ESP-IDF 6.0.2
+devkitc1 1769472 bytes | sdkconfig, partition table, release installer manifest OK
+devkitc1-v10 1769472 bytes | sdkconfig, partition table, release installer manifest OK
+yd-esp32-s3 1769472 bytes | sdkconfig, partition table, release installer manifest OK
+atoms3u 1703936 bytes | sdkconfig, partition table, release installer manifest OK
+atoms3-lite 1703936 bytes | sdkconfig, partition table, release installer manifest OK
+xiao-esp32s3 1703936 bytes | sdkconfig, partition table, release installer manifest OK
+tinys3 1703936 bytes | sdkconfig, partition table, release installer manifest OK
+keyra-stick 1703936 bytes | sdkconfig, partition table, release installer manifest OK
+src/firmware/build-release 1769472 bytes
+node22/firmware/build-dev 1900544 bytes
+
+Negative release-profile tests on temporary copies
+Rejected: yd-esp32-s3: CONFIG_KEYRA_LED_GPIO expected 48, got 38
+Rejected: yd-esp32-s3: CONFIG_KEYRA_DEV_CDC expected n, got y
+Rejected: yd-esp32-s3: CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE expected y, got missing
+Rejected: yd-esp32-s3: CONFIG_SECURE_SIGNED_ON_UPDATE expected y, got n
+Rejected: yd-esp32-s3: CONFIG_KEYRA_BOARD_ID expected "yd-esp32-s3", got "devkitc1"
+
+CTest (ASan + UBSan, final code)
+ 1/65 Test  #1: keyra_api_actions ....................   Passed    0.05 sec
+ 2/65 Test  #2: keyra_api_sessions ...................   Passed    0.02 sec
+ 3/65 Test  #3: keyra_api_routes .....................   Passed    0.02 sec
+ 4/65 Test  #4: keyra_api_trust ......................   Passed    0.02 sec
+ 5/65 Test  #5: keyra_api_tokens .....................   Passed    0.03 sec
+ 6/65 Test  #6: keyra_api_host_match .................   Passed    0.02 sec
+ 7/65 Test  #7: keyra_api_companion ..................   Passed    0.04 sec
+ 8/65 Test  #8: keyra_api_tags .......................   Passed    0.03 sec
+ 9/65 Test  #9: keyra_api_records ....................   Passed    0.06 sec
+10/65 Test #10: keyra_api_target .....................   Passed    0.03 sec
+11/65 Test #11: keyra_api_generator ..................   Passed    1.41 sec
+12/65 Test #12: keyra_api_health .....................   Passed    0.02 sec
+13/65 Test #13: keyra_api_activity ...................   Passed    0.02 sec
+14/65 Test #14: keyra_api_version ....................   Passed    0.02 sec
+15/65 Test #15: keyra_api_asset_pack .................   Passed    0.02 sec
+16/65 Test #16: keyra_api_typetext ...................   Passed    0.06 sec
+17/65 Test #17: keyra_api_sequence ...................   Passed    0.05 sec
+18/65 Test #18: keyra_api_seqfields ..................   Passed    0.03 sec
+19/65 Test #19: keyra_api_burn .......................   Passed    0.03 sec
+20/65 Test #20: keyra_api_host_os ....................   Passed    0.02 sec
+21/65 Test #21: keyra_api_entry_fields ...............   Passed    0.02 sec
+22/65 Test #22: keyra_ble_policy .....................   Passed    0.01 sec
+23/65 Test #23: keyra_fido_cbor ......................   Passed    0.02 sec
+24/65 Test #24: keyra_fido_counter ...................   Passed    0.02 sec
+25/65 Test #25: keyra_fido_ctaphid ...................   Passed    0.02 sec
+26/65 Test #26: keyra_fido_ctap ......................   Passed    0.08 sec
+27/65 Test #27: keyra_fido_device ....................   Passed    0.03 sec
+28/65 Test #28: keyra_fido_pin .......................   Passed    0.06 sec
+29/65 Test #29: keyra_fido_backup ....................   Passed    0.05 sec
+30/65 Test #30: keymap ...............................   Passed    0.01 sec
+31/65 Test #31: layouts ..............................   Passed    0.27 sec
+32/65 Test #32: typer ................................   Passed    0.02 sec
+33/65 Test #33: descriptors ..........................   Passed    0.02 sec
+34/65 Test #34: button ...............................   Passed    0.02 sec
+35/65 Test #35: led ..................................   Passed    0.02 sec
+36/65 Test #36: keyra_net_dns ........................   Passed    0.02 sec
+37/65 Test #37: keyra_net_link .......................   Passed    0.02 sec
+38/65 Test #38: keyra_net_addr .......................   Passed    0.02 sec
+39/65 Test #39: keyra_vault_vault ....................   Passed    0.13 sec
+40/65 Test #40: keyra_vault_vault_buckets ............   Passed    1.54 sec
+41/65 Test #41: keyra_vault_backup ...................   Passed    0.23 sec
+42/65 Test #42: keyra_vault_backup_buckets ...........   Passed    0.54 sec
+43/65 Test #43: keyra_vault_backup_stream ............   Passed    2.43 sec
+44/65 Test #44: keyra_vault_backup_stream_buckets ....   Passed    2.77 sec
+45/65 Test #45: keyra_vault_nospace ..................   Passed    0.04 sec
+46/65 Test #46: keyra_vault_nospace_buckets ..........   Passed    0.03 sec
+47/65 Test #47: keyra_vault_totp .....................   Passed    0.03 sec
+48/65 Test #48: keyra_vault_totp_buckets .............   Passed    0.04 sec
+49/65 Test #49: keyra_vault_formats ..................   Passed    0.03 sec
+50/65 Test #50: keyra_vault_formats_buckets ..........   Passed    0.02 sec
+51/65 Test #51: keyra_vault_sequence .................   Passed    0.03 sec
+52/65 Test #52: keyra_vault_sequence_buckets .........   Passed    0.02 sec
+53/65 Test #53: keyra_vault_passkeys .................   Passed    0.04 sec
+54/65 Test #54: keyra_vault_passkeys_buckets .........   Passed    0.03 sec
+55/65 Test #55: keyra_vault_passkey_backup ...........   Passed    0.12 sec
+56/65 Test #56: keyra_vault_passkey_backup_buckets ...   Passed    0.09 sec
+57/65 Test #57: keyra_vault_recovery .................   Passed    0.04 sec
+58/65 Test #58: keyra_vault_recovery_buckets .........   Passed    0.03 sec
+59/65 Test #59: keyra_vault_activity .................   Passed    0.04 sec
+60/65 Test #60: keyra_vault_activity_buckets .........   Passed    0.03 sec
+61/65 Test #61: keyra_vault_nvs_loss .................   Passed    0.04 sec
+62/65 Test #62: keyra_vault_nvs_loss_buckets .........   Passed    0.04 sec
+63/65 Test #63: keyra_vault_migrate ..................   Passed    0.88 sec
+64/65 Test #64: keyra_vault_buckets ..................   Passed   61.53 sec
+65/65 Test #65: keyra_upgrade_from_3ce814a ...........   Passed    0.10 sec
+100% tests passed out of 65
+Total Test time (real) =  73.65 sec
+
+FIDO | python-fido2 2.3.0, simulated link
+FAIL getInfo options rk/up/uv
+25/26 checks passed
+After correcting the getInfo contract and checking protocol order:
+PASS CTAPHID INIT: protocol 2, wink+cbor capabilities
+PASS PING echoes 300 bytes (multi-packet)
+PASS getInfo versions
+PASS getInfo aaguid
+PASS getInfo options rk/up/uv
+PASS getInfo PIN/UV protocols, preferred first
+PASS reset within 10 s of power-up
+PASS register (non-resident) verified by Fido2Server, self attestation
+PASS credential id is 62 bytes
+PASS authenticate with allowCredentials verified
+PASS passkey registered for alice@example.com (UV flag set)
+PASS passkey registered for bob@example.com (UV flag set)
+PASS discoverable sign-in returns both accounts
+PASS user handles returned
+PASS discoverable assertions verified (GetNextAssertion)
+PASS excludeCredentials refused
+PASS silent probe: credential found, no flags, counter 0
+PASS silent probe not signed by the credential
+PASS rpIdHash
+PASS credential bound to its RP
+PASS malformed MakeCredential refused
+PASS reset refused after 10 s
+PASS U2F version
+PASS U2F register verified (attestation cert signature)
+PASS U2F authenticate verified, user present
+PASS signature counter increases
+PASS U2F handle bound to its app
+27/27 checks passed
+
+Web / extension tooling
+audit-web {'info': 0, 'low': 0, 'moderate': 5, 'high': 2, 'critical': 1, 'total': 8}
+development packages: @preact/preset-vite, css-select, css-what, domutils, node-html-parser, semver, vite, vite-prerender-plugin
+web-final-audit {'info': 0, 'low': 0, 'moderate': 0, 'high': 0, 'critical': 0, 'total': 0}
+audit-extension {'info': 0, 'low': 0, 'moderate': 0, 'high': 2, 'critical': 1, 'total': 3}
+development packages: happy-dom, vite, ws
+extension-final-audit {'info': 0, 'low': 0, 'moderate': 0, 'high': 0, 'critical': 0, 'total': 0}
+Node 22 | clean installations, typecheck, tests, builds, embedded files compared with Node 26
+v22.23.1
+found 0 vulnerabilities
+      Tests  184 passed (184)
+initial (*) 115.5 KB (budget 130.0 KB) · total 212.9 KB (budget 400.0 KB)
+found 0 vulnerabilities
+      Tests  59 passed (59)
+built dist/chrome, dist/firefox (v0.3.0)
+MATCH
+Extension Chromium mock and MCP
+all e2e checks passed
+ℹ pass 5
+ℹ fail 0
+ℹ skipped 0
+Web Chromium mock | baseline
+  ✓ 5000 accounts: vault open 844 ms, 17 rows drawn, search 12/4/15/15/17/16 ms
+  ✓ 5000 accounts: vault open 854 ms, 19 rows drawn, search 16/14/15/18/15/16 ms
+e2e passed in 624 s
+Web Chromium mock | updated
+  ✓ flow passed (backup keyra-backup-20261231.json)
+  ✓ flow passed (backup keyra-backup-20261231.json)
+  ✓ Bluetooth flow passed
+  ✓ Bluetooth flow passed
+  ✓ flow passed
+  ✓ flow passed
+  ✓ flow passed
+  ✓ passkeys flow passed
+  ✓ passkeys flow passed
+  ✓ delete flow passed
+  ✓ delete flow passed
+  ✓ health flow passed
+  ✓ health flow passed
+  ✓ activity flow passed
+  ✓ activity flow passed
+  ✓ burn flow passed
+  ✓ burn flow passed
+  ✓ notes flow passed
+  ✓ notes flow passed
+  ✓ nvs reset flow passed
+  ✓ nvs reset flow passed
+  ✓ sequence flow passed
+  ✓ sequence flow passed
+  ✓ update flow passed
+  ✓ update flow passed
+  ✓ keyboard flow passed
+  ✓ keyboard flow passed
+  ✓ recovery flow passed
+  ✓ recovery flow passed
+  ✓ restore flow passed
+  ✓ restore passkeys flow passed
+  ✓ restore flow passed
+  ✓ restore passkeys flow passed
+  ✓ factory reset flow passed
+  ✓ factory reset flow passed
+  ✓ passphrase flow passed
+  ✓ passphrase flow passed
+  ✓ settings flow passed
+  ✓ settings flow passed
+  ✓ trusted flow passed
+  ✓ trusted flow passed
+  ✓ tokens flow passed
+  ✓ tokens flow passed
+  ✓ nfc tags flow passed
+  ✓ nfc tags flow passed
+  ✓ lazy loading flow passed
+  ✓ lazy loading flow passed
+  ✓ 5000 accounts: vault open 873 ms, 17 rows drawn, search 17/15/16/16/16/15 ms
+  ✓ 5000 accounts: vault open 851 ms, 19 rows drawn, search 11/12/16/17/15/16 ms
+e2e passed in 631 s
+
+Site | local Node tests
+✔ a valid YD file can be copied only with its recorded checksum (4.281167ms)
+✔ malformed or ambiguous checksums stop the installer build (0.898459ms)
+✔ all four files must match the fixed first-install locations (1.114416ms)
+✔ a matching digest cannot make an empty or oversized app fit (2.984042ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 55.933042
+
+Android | JVM, assembleDebug, assembleRelease, lint
+BUILD SUCCESSFUL in 54s
+app.keyra.android.AccessibilityResourcesTest tests=1 failures=0 errors=0 skipped=0
+app.keyra.android.AppStoreTest tests=4 failures=0 errors=0 skipped=0
+app.keyra.android.FormClassifierTest tests=7 failures=0 errors=0 skipped=0
+app.keyra.android.HostMatcherTest tests=7 failures=0 errors=0 skipped=0
+app.keyra.android.KeyraAddressTest tests=4 failures=0 errors=0 skipped=0
+app.keyra.android.KeyraApiMockTest tests=16 failures=0 errors=0 skipped=0
+app.keyra.android.KeyraApiOfflineTest tests=1 failures=0 errors=0 skipped=0
+app.keyra.android.ResultMessagesTest tests=3 failures=0 errors=0 skipped=0
+app.keyra.android.TargetChoiceTest tests=3 failures=0 errors=0 skipped=0
+android/gradle/wrapper/gradle-wrapper.properties:3: Warning: A newer version of Gradle than 8.14 is available: 8.14.9 [AndroidGradlePluginVersion]
+android/app/build.gradle.kts:58: Warning: A newer version of androidx.activity:activity-compose than 1.10.1 is available: 1.13.1 [GradleDependency]
+android/app/build.gradle.kts:59: Warning: A newer version of androidx.lifecycle:lifecycle-runtime-compose than 2.9.2 is available: 2.11.1 [GradleDependency]
+android/app/build.gradle.kts:66: Warning: A newer version of org.json:json than 20260814 is available: 20261213 [NewerVersionAvailable]
+0 errors, 4 warnings
+
+Enclosure | exact source reference and edge counts
+Keyra.scad 66f12fcfdacca9758a709593e4ed44704cc14f7a2fc7753ced7a6ca7808eb6ac OK
+hardware/enclosure/stl/dongle/Base.stl git-object stl-4788-triangles-0-unpaired-edges
+hardware/enclosure/stl/dongle/Button.stl git-object stl-5724-triangles-0-unpaired-edges
+hardware/enclosure/stl/dongle/Light_Ring.stl git-object stl-2274-triangles-0-unpaired-edges
+hardware/enclosure/stl/dongle/Mechanism.stl git-object stl-7402-triangles-0-unpaired-edges
+hardware/enclosure/stl/dongle/Top.stl git-object stl-8970-triangles-0-unpaired-edges
+ERC report (2026-12-31T04:28:04, Encoding UTF8)
+Report includes: Errors, Warnings
+
+***** Sheet /
+
+ ** ERC messages: 0  Errors 0  Warnings 0
+
+ ** Ignored checks:
+    - Global label only appears once in the schematic
+    - Four connection points are joined together
+    - SPICE model issue
+    - Assigned footprint doesn't match footprint filters
+
+** Drc report for keyra-stick.kicad_pcb **
+** Created on 2026-12-31T04:28:07 **
+** Report includes: Errors, Warnings **
+
+** Found 0 DRC violations **
+
+** Found 0 unconnected pads **
+
+** Found 0 Footprint errors **
+
+** Ignored checks **
+    - Footprint has no courtyard defined
+    - Track endpoint not centered on via
+    - Tuning profile track geometries
+    - Footprint doesn't match symbol's footprint filters
+    - Footprint component type doesn't match footprint pads
+
+** End of Report **

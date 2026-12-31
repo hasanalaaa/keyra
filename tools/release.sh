@@ -22,6 +22,11 @@ version=$(sed -n 's/^set(PROJECT_VER "\(.*\)")$/\1/p' firmware/CMakeLists.txt)
 tag="v$version"
 [ -n "$version" ] || { echo "no PROJECT_VER in firmware/CMakeLists.txt" >&2; exit 1; }
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "commit your changes first" >&2; exit 1; }
+[ -n "${IDF_PATH:-}" ] || { echo "Activate ESP-IDF first" >&2; exit 1; }
+[ "$(git -C "$IDF_PATH" describe --tags --dirty)" = v6.0.2 ] || {
+  echo "Use a clean ESP-IDF v6.0.2 checkout for a signed release" >&2
+  exit 1
+}
 git fetch -q origin
 [ "$(git rev-parse HEAD)" = "$(git rev-parse '@{u}')" ] || { echo "push first: HEAD is not on origin" >&2; exit 1; }
 if gh release view "$tag" >/dev/null 2>&1; then echo "$tag is already released" >&2; exit 1; fi
@@ -45,6 +50,7 @@ rm -rf "$out"
   -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.release" build >/dev/null)
 built=$(python3 -c "import json;print(json.load(open('$out/project_description.json'))['project_version'])")
 [ "$built" = "$version" ] || { echo "built $built, expected $version" >&2; exit 1; }
+python3 tools/check_release.py devkitc1 "$out/sdkconfig"
 tools/sign_release.sh "$out"
 # shellcheck disable=SC2086 # word splitting is the list of ids
 tools/build_boards.sh $others
@@ -68,7 +74,8 @@ After that, update from Settings → Firmware update.
 OFFSETS
 (cd "$dist" && shasum -a 256 ./*.bin > SHA256SUMS)
 
-gh release create "$tag" --title "Keyra $version" --notes-file "$notes" \
+node tools/provenance.mjs "$dist" "$tag"
+gh release create "$tag" --target "$(git rev-parse HEAD)" --title "Keyra $version" --notes-file "$notes" \
   "${assets[@]}" "$dist/bootloader.bin" "$dist/partition-table.bin" \
-  "$dist/ota_data_initial.bin" "$dist/flash-offsets.txt" "$dist/boards.json" "$dist/SHA256SUMS"
+  "$dist/ota_data_initial.bin" "$dist/flash-offsets.txt" "$dist/boards.json" "$dist/SHA256SUMS" "$dist/provenance.json"
 echo "released $tag"

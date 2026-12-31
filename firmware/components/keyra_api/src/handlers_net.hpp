@@ -10,7 +10,7 @@
 
 namespace keyra::api::netapi {
 
-void addState(cJSON* state, net::Via via);                  // state.net
+void addState(cJSON* state, net::Via via, bool session);                  // state.net
 void addSettings(cJSON* o, const settings::Settings& s);    // homeWifi{enabled, ssid}, apMode — never the password
 // Pushes the saved home Wi-Fi settings to keyra_net (after apMode or home changes).
 void apply();

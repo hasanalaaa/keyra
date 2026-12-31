@@ -1180,6 +1180,12 @@ async function restoreFlow(base, opts) {
   await openBackup(true);
   await shot(page, `backup${tag}`);
   const backup = await downloadBackup(page, base, backupPass);
+  const compare = async (buffer, expected) => {
+    await page.locator('.backup input[type=file]').setInputFiles({ name: 'copy.json', mimeType: 'application/json', buffer });
+    await page.locator('.backup [role=status]', { hasText: expected }).waitFor({ timeout: 5000 });
+  };
+  await compare(backup, L(opts, 'Exact copy', 'الملف مطابق'));
+  await compare(backup.subarray(0, -1), L(opts, 'File differs', 'الملف مختلف'));
 
   // Off: at once, no press.
   await openSettings();
@@ -1786,11 +1792,33 @@ function quantizeShots() {
   }
 }
 
+async function storageGuardFlow() {
+  const unavailable = await startMock({ MOCK_STORAGE_ERROR: '1', MOCK_FRESH: '1' });
+  const home = await startMock({ MOCK_VIA: 'home', MOCK_FRESH: '1' });
+  for (const [base, status, error] of [[home, 403, 'setup_ap_only'], [unavailable, 503, 'storage']]) {
+    const setup = await fetch(base + '/api/setup', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passphrase: PASS, wifiPassword: 'temporary-fixture' }),
+    });
+    check(setup.status === status && (await setup.json()).error === error, 'setup guard ' + error);
+  }
+  const state = await (await fetch(home + '/api/state')).json();
+  check(state.device.mac === '' && !state.net.ap.ssid && !state.net.home, 'anonymous home state is redacted');
+  for (const lang of ['ar', 'en']) {
+    const { ctx, page } = await open(unavailable, { lang });
+    await page.locator('main [role=alert]').waitFor({ timeout: 5000 });
+    check(await page.locator('.welcome, input[type=password]').count() === 0, 'unreadable vault is never offered setup');
+    await ctx.close();
+  }
+  console.log('  ✓ storage and setup guards passed');
+}
+
 // ---------- run ----------
 
 const t0 = Date.now();
 try {
   browser = await chromium.launch();
+  await storageGuardFlow();
   const seeded = await startMock();
   const fresh1 = await startMock({ MOCK_FRESH: '1' });
   const fresh2 = await startMock({ MOCK_FRESH: '1' });

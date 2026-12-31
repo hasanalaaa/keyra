@@ -104,7 +104,7 @@ export function HomeWifiSheet({ settings, onChange, onClose }: { settings: S; on
     const enabled = settings.homeWifi.enabled;
     body = (
       <div class="form home-wifi">
-        <p class="callout">{t('homeIntro')}</p>
+        <p class="callout">{t('homeIntro', { origin: location.protocol + '//keyra.local' })}</p>
         <div class="card">
           <SwitchRow label={t('homeUse')} checked={enabled} onChange={toggle} />
         </div>
@@ -144,7 +144,7 @@ export function HomeWifiSheet({ settings, onChange, onClose }: { settings: S; on
             </div>
             {home?.connected && (
               <p class="callout home-hint">
-                <Rich text={t('homeHint', { ssid: settings.homeWifi.ssid })} />
+                <Rich text={t('homeHint', { origin: location.protocol + '//keyra.local', ssid: settings.homeWifi.ssid })} />
               </p>
             )}
             <div class="card">

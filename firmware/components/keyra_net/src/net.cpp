@@ -509,7 +509,11 @@ esp_err_t startMdns() {
   ESP_RETURN_ON_ERROR(mdns_init(), TAG, "mdns_init");
   ESP_RETURN_ON_ERROR(mdns_hostname_set("keyra"), TAG, "mdns hostname");
   ESP_RETURN_ON_ERROR(mdns_instance_name_set("Keyra"), TAG, "mdns instance");
+#ifdef KEYRA_PROVISIONED
+  ESP_RETURN_ON_ERROR(mdns_service_add("Keyra", "_https", "_tcp", 443, nullptr, 0), TAG, "mdns service");
+#else
   ESP_RETURN_ON_ERROR(mdns_service_add("Keyra", "_http", "_tcp", 80, nullptr, 0), TAG, "mdns service");
+#endif
   return ESP_OK;
 }
 

@@ -19,6 +19,9 @@ class AppStoreTest {
     private class MapStore : KeyValueStore {
         val map = mutableMapOf<String, String>()
         override fun get(key: String) = map[key]
+        override fun writeTogether(values: Map<String, String?>) {
+            for ((key, value) in values) put(key, value)
+        }
         override fun put(key: String, value: String?) {
             if (value == null) map.remove(key) else map[key] = value
         }
@@ -30,6 +33,27 @@ class AppStoreTest {
     private fun box(): AesGcmBox = key().let { k -> AesGcmBox { k } }
 
     private val token = "keyra_abcdefghijklmnopqrstuvwxyz234567"
+
+    @Test
+    fun connectionChangesTogetherAndDropsOldDeviceChoices() {
+        val kv = MapStore()
+        val store = AppStore(kv, box())
+        store.connect("http://keyra.local", token)
+        store.pin("web:test.local", 1, "test")
+        store.phone = "old"
+        store.target = "usb"
+        val failure = AppStore(kv, AesGcmBox { throw GeneralSecurityException() })
+        assertThrows(GeneralSecurityException::class.java) { failure.connect("https://keyra.local", token) }
+        assertEquals("http://keyra.local" to token, store.connection())
+        assertEquals(1, store.pins().size)
+        store.connect("https://keyra.local", token)
+        assertEquals("https://keyra.local" to token, store.connection())
+        assertTrue(store.pins().isEmpty())
+        assertNull(store.phone)
+        assertNull(store.target)
+        store.clear()
+        assertNull(store.connection())
+    }
 
     @Test
     fun tokenIsStoredSealed() {

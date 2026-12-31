@@ -41,15 +41,15 @@ esp_err_t badRequest(httpd_req_t* r, const char* message) { return http::sendErr
 
 }  // namespace
 
-void addState(cJSON* state, net::Via via) {
+void addState(cJSON* state, net::Via via, bool session) {
   const net::Status st = net::status();
   const settings::Settings s = settings::get();
   cJSON* n = cJSON_AddObjectToObject(state, "net");
   cJSON* ap = cJSON_AddObjectToObject(n, "ap");
   cJSON_AddBoolToObject(ap, "on", st.apOn);
-  cJSON_AddStringToObject(ap, "ssid", settings::ssid(s).c_str());
-  cJSON_AddNumberToObject(ap, "clients", st.apClients);
-  if (st.homeEnabled) {
+  cJSON_AddStringToObject(ap, "ssid", session || via == net::Via::Ap ? settings::ssid(s).c_str() : "");
+  cJSON_AddNumberToObject(ap, "clients", session ? st.apClients : 0);
+  if (session && st.homeEnabled) {
     cJSON* h = cJSON_AddObjectToObject(n, "home");
     cJSON_AddBoolToObject(h, "enabled", true);
     cJSON_AddBoolToObject(h, "connected", st.homeConnected);

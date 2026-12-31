@@ -73,9 +73,7 @@ for id in $ids; do
     echo "$id: build failed (log: $dir/build.log)" >&2
     exit 1
   fi
-  # The profile must name its own board, or the image would look for another board's updates.
-  grep -qx "CONFIG_KEYRA_BOARD_ID=\"$id\"" "$dir/sdkconfig" \
-    || { echo "$id: boards/$id.defaults does not set CONFIG_KEYRA_BOARD_ID=\"$id\"" >&2; exit 1; }
+  python3 "$root/tools/check_release.py" "$id" "$dir/sdkconfig"
   built=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['project_version'])" "$dir/project_description.json")
   [ "$built" = "$version" ] || { echo "$id: built $built, expected $version" >&2; exit 1; }
   if [ "$sign" = 1 ]; then "$root/tools/sign_release.sh" "$dir" >/dev/null; fi

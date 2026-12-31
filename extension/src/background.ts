@@ -21,19 +21,19 @@ interface Stored {
 async function stored(): Promise<Stored> {
   const s = (await ext.storage.local.get(['address', 'token', 'tokenSealed', 'settings'])) as Partial<Stored> & { tokenSealed?: Sealed };
   let token: string | undefined;
-  if (typeof s.token === 'string') {
-    // Version 0.3.0 kept it in the clear: seal it once.
-    token = s.token;
-    await saveToken(token);
-  } else if (s.tokenSealed) {
+  if (s.tokenSealed) {
     token = (await unseal(s.tokenSealed)) ?? undefined;
-    if (!token) await ext.storage.local.remove('tokenSealed');
+    if (typeof s.token === 'string') await ext.storage.local.remove('token');
+  } else if (typeof s.token === 'string' && s.address) {
+    // Older connections are upgraded as a pair.
+    token = s.token;
+    await saveToken(s.address, token);
   }
   return { address: s.address, token, settings: { ...DEFAULTS, ...(s.settings ?? {}) } };
 }
 
-async function saveToken(token: string): Promise<void> {
-  await ext.storage.local.set({ tokenSealed: await seal(token) });
+async function saveToken(address: string, token: string): Promise<void> {
+  await ext.storage.local.set({ address, tokenSealed: await seal(token) });
   await ext.storage.local.remove('token');
 }
 
@@ -164,7 +164,7 @@ async function startPairing(input: string): Promise<{ ok: true } | Failure> {
   const name = browserLabel(navigator.userAgent);
   const tab = await ext.tabs.create({ url: `${address}/#/connect?ext=${encodeURIComponent(name)}&n=${n}` });
   if (tab.id === undefined) return { ok: false, code: 'error' };
-  await ext.storage.local.set({ address });
+  // Pairing in progress must never move the current token to the new address.
   await ext.storage.session.set({ pairing: { address, nonce: n, tabId: tab.id, at: Date.now() } satisfies Pairing });
   return { ok: true };
 }
@@ -180,8 +180,8 @@ async function finishPairing(sender: chrome.runtime.MessageSender, n: string, to
   } catch (e) {
     return failure(e);
   }
-  await ext.storage.local.set({ address: p.address });
-  await saveToken(token);
+  if ((await pairing())?.nonce !== p.nonce) return { ok: false, code: 'invalid' };
+  await saveToken(p.address, token);
   await ext.storage.session.remove('pairing');
   matchCache.clear();
   entriesCache = null;
@@ -410,8 +410,8 @@ async function onPopup(msg: PopupMsg): Promise<unknown> {
         if (!address || !TOKEN_RE.test(token)) return { ok: false, code: 'invalid' };
         if (!(await ext.permissions.contains({ origins: [`${address}/*`] }))) return { ok: false, code: 'forbidden', address };
         await createClient({ address, token }).match('keyra.invalid');
-        await ext.storage.local.set({ address });
-        await saveToken(token);
+        await ext.storage.session.remove('pairing');
+        await saveToken(address, token);
         matchCache.clear();
         entriesCache = null;
         return { ok: true };

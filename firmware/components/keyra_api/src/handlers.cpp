@@ -1,5 +1,6 @@
 // REST endpoints of SPEC §5. Routing/auth policy lives in routes.cpp; this file
 // turns requests into vault/actions/settings calls and back into JSON.
+#include "transport.hpp"
 #include "handlers.hpp"
 
 #include <algorithm>
@@ -375,14 +376,15 @@ esp_err_t getState(Ctx& c) {
   const settings::Settings s = settings::get();
   json::Ptr o(cJSON_CreateObject());
   cJSON* dev = cJSON_AddObjectToObject(o.get(), "device");
-  cJSON_AddStringToObject(dev, "name", s.deviceName.c_str());
+  cJSON_AddStringToObject(dev, "name", c.session || c.via == net::Via::Ap ? s.deviceName.c_str() : "Keyra");
   cJSON_AddStringToObject(dev, "version", esp_app_get_description()->version);
   cJSON_AddStringToObject(dev, "model", "ESP32-S3");
   cJSON_AddStringToObject(dev, "board", CONFIG_KEYRA_BOARD_ID);  // firmware/boards/boards.json id
-  cJSON_AddStringToObject(dev, "mac", macString().c_str());
+  cJSON_AddStringToObject(dev, "mac", c.session || c.via == net::Via::Ap ? macString().c_str() : "");
   // The supply dipped below what the chip needs and it restarted: usually a phone's USB port
   // or a thin cable. The app says so; it explains a keyboard that keeps coming and going.
   cJSON_AddBoolToObject(dev, "powerDip", esp_reset_reason() == ESP_RST_BROWNOUT);
+  cJSON_AddBoolToObject(o.get(), "storageReady", vault::storageReady());
   cJSON_AddBoolToObject(o.get(), "initialized", vault::initialized());
   cJSON_AddBoolToObject(o.get(), "unlocked", vault::unlocked());
   // How many accounts this Keyra holds at most: 5000 once the vault is in the
@@ -435,7 +437,8 @@ esp_err_t getState(Ctx& c) {
   } else {
     cJSON_AddNullToObject(o.get(), "last");
   }
-  const auto presence = machine().presence();
+  auto presence = machine().presence();
+  if (presence && !c.session && !actions::publicOp(presence->op)) presence.reset();
   cJSON* pr = cJSON_AddObjectToObject(o.get(), "presence");
   cJSON_AddBoolToObject(pr, "awaiting", presence && presence->awaiting);
   if (presence) {
@@ -444,7 +447,7 @@ esp_err_t getState(Ctx& c) {
     cJSON_AddNullToObject(pr, "op");
   }
   cJSON_AddNumberToObject(pr, "expiresIn", presence ? static_cast<double>(presence->expiresInMs) : 0);
-  if (const auto res = machine().opResult()) {
+  if (const auto res = machine().opResult(); res && (c.session || actions::publicOp(res->op))) {
     cJSON* rj = cJSON_AddObjectToObject(pr, "result");
     cJSON_AddStringToObject(rj, "op", actions::opName(res->op));
     cJSON_AddBoolToObject(rj, "ok", res->code == actions::OpCode::Done);
@@ -453,7 +456,7 @@ esp_err_t getState(Ctx& c) {
   } else {
     cJSON_AddNullToObject(pr, "result");
   }
-  netapi::addState(o.get(), c.via);
+  netapi::addState(o.get(), c.via, c.session);
   cJSON_AddBoolToObject(o.get(), "timeValid", timeValid());
   // Settings storage was erased at boot and no unlock has logged it yet (SPEC §5).
   if (const auto reset = nvsreset::pending()) cJSON_AddStringToObject(o.get(), "nvsReset", nvsreset::name(*reset));
@@ -477,7 +480,10 @@ esp_err_t getState(Ctx& c) {
 }
 
 esp_err_t postSetup(Ctx& c) {
+  if (!vault::storageReady()) return http::sendError(c.r, http::k503, "storage", "Vault storage unavailable");
   if (vault::initialized()) return sendVaultError(c.r, Status::AlreadyInitialized);
+  if (c.via != net::Via::Ap)
+    return http::sendError(c.r, http::k403, "setup_ap_only", "Connect to the device access point for setup");
   adoptClientClock(c.r, true);  // an empty Keyra: nothing a wrong clock could harm yet
   auto job = std::make_shared<SetupJob>();
   esp_err_t err = ESP_OK;
@@ -522,9 +528,9 @@ Unlocked onUnlocked(uint8_t how) {
 esp_err_t sendSession(httpd_req_t* r, uint32_t trustId, const std::string& ktToken, const Unlocked& u) {
   const Sessions::Issued s = sessions().create(monoMs(), trustId, vault::unlockGeneration());
   if (!s.evicted.empty()) machine().cancelOwned(s.evicted);  // its button items go with it (SPEC §12.5a)
-  const std::string cookie = "ks=" + s.token + "; HttpOnly; SameSite=Strict; Path=/";
+  const std::string cookie = "ks=" + s.token + transport::kCookie;
   httpd_resp_set_hdr(r, "Set-Cookie", cookie.c_str());
-  const std::string kt = "kt=" + ktToken + "; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000";
+  const std::string kt = "kt=" + ktToken + transport::kCookie + "; Max-Age=31536000";
   if (trustId != 0) httpd_resp_set_hdr(r, "Set-Cookie", kt.c_str());
   json::Ptr o(cJSON_CreateObject());
   cJSON_AddStringToObject(o.get(), "csrf", s.csrf.c_str());
@@ -596,7 +602,8 @@ esp_err_t postUnlockRecovery(Ctx& c) {
 
 esp_err_t postLock(Ctx& c) {
   lockAll(activity::LockWhy::Manual);
-  httpd_resp_set_hdr(c.r, "Set-Cookie", "ks=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0");
+  const std::string expired = std::string("ks=") + transport::kCookie + "; Max-Age=0";
+  httpd_resp_set_hdr(c.r, "Set-Cookie", expired.c_str());
   return http::sendEmpty(c.r, http::k204);
 }
 

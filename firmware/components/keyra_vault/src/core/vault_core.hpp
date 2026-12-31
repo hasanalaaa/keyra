@@ -126,6 +126,7 @@ class Vault {
   // The firmware version that moved the vault to the tail ("" when it is not there).
   std::string movedBy();
   size_t maxEntries() const { return buckets_ ? kMaxEntriesBuckets : kMaxEntriesFiles; }
+  bool storageReady() const { return ready_; }
   bool initialized() const { return initialized_; }
   bool unlocked() const { return unlocked_; }
   // Bumped on every unlock: a session from an earlier unlock never comes back.

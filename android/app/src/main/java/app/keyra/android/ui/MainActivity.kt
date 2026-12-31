@@ -21,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import app.keyra.android.R
+import app.keyra.android.autofill.SaveActivity
 import app.keyra.android.store.appStore
 
 /** The whole app in one activity: accounts, settings (and the connection), generator. */
@@ -36,6 +37,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         shared = sharedToken(intent)
         setContent { KeyraTheme { KeyraApp(shared) { shared = null } } }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (shared == null && appStore(this).configured) {
+            SaveActivity.pendingIntent(this)?.let { startActivity(it) }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

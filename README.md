@@ -332,7 +332,7 @@ keyra/
 cmake -S firmware/test/host -B build/host && cmake --build build/host && ctest --test-dir build/host
 
 # The FIDO core against python-fido2's client and server (fake HID link, no board)
-python3 -m venv .venv && .venv/bin/pip install fido2
+python3 -m venv .venv && .venv/bin/pip install fido2==2.3.0
 .venv/bin/python tools/fido_harness.py build/host/keyra_fido/fido_harness
 
 # Web: typecheck and unit tests

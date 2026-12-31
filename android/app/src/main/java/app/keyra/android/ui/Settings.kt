@@ -2,7 +2,6 @@ package app.keyra.android.ui
 
 import android.content.ClipboardManager
 import android.content.Intent
-import android.net.Uri
 import android.provider.Settings
 import android.view.autofill.AutofillManager
 import androidx.compose.foundation.clickable
@@ -51,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -60,10 +60,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.keyra.android.BuildConfig
 import app.keyra.android.Keyra
 import app.keyra.android.R
+import app.keyra.android.autofill.SaveActivity
 import app.keyra.android.api.KeyraAddress
 import app.keyra.android.api.KeyraApi
 import app.keyra.android.store.appStore
@@ -134,7 +136,7 @@ fun SettingsScreen(back: () -> Unit, changeConnection: () -> Unit, disconnected:
                     }
                 } else {
                     Button(
-                        onClick = { context.startActivity(Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, Uri.parse("package:${context.packageName}"))) },
+                        onClick = { context.startActivity(Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, "package:${context.packageName}".toUri())) },
                         modifier = Modifier.fillMaxWidth().padding(16.dp).height(52.dp),
                     ) { Text(stringResource(R.string.enable_autofill)) }
                 }
@@ -189,6 +191,7 @@ fun SettingsScreen(back: () -> Unit, changeConnection: () -> Unit, disconnected:
             text = { Text(stringResource(R.string.disconnect)) },
             confirmButton = {
                 TextButton(onClick = {
+                    SaveActivity.discardPending()
                     store.clear()
                     confirm = false
                     disconnected()
@@ -223,6 +226,7 @@ private fun LinkRow(text: String, onClick: () -> Unit) {
 @Composable
 fun ConnectScreen(sharedToken: String?, back: (() -> Unit)?, saved: () -> Unit) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val store = remember { appStore(context) }
     val scope = rememberCoroutineScope()
     var address by remember { mutableStateOf(store.address ?: KeyraAddress.DEFAULT) }
@@ -239,6 +243,10 @@ fun ConnectScreen(sharedToken: String?, back: (() -> Unit)?, saved: () -> Unit) 
             return null
         }
         val typed = token.trim()
+        if (typed.isEmpty() && store.configured && addr != store.address) {
+            result = false to context.getString(R.string.changed_address)
+            return null
+        }
         val tok = if (typed.isEmpty() && store.configured) {
             try {
                 store.token
@@ -261,7 +269,7 @@ fun ConnectScreen(sharedToken: String?, back: (() -> Unit)?, saved: () -> Unit) 
             result = true to context.getString(R.string.testing)
             result = try {
                 val n = withContext(Dispatchers.IO) { Keyra.api(context, addr, tok).entries().size }
-                true to context.resources.getQuantityString(R.plurals.connection_ok, n, n)
+                true to resources.getQuantityString(R.plurals.connection_ok, n, n)
             } catch (e: Exception) {
                 false to Keyra.message(context, e)
             }
@@ -272,8 +280,13 @@ fun ConnectScreen(sharedToken: String?, back: (() -> Unit)?, saved: () -> Unit) 
     // Saved even when Keyra cannot be reached now (locked, other network): the accounts screen says why.
     fun save() {
         val (addr, tok) = input() ?: return
-        store.address = addr
-        store.token = tok
+        SaveActivity.discardPending()
+        try {
+            store.connect(addr, tok)
+        } catch (e: Exception) {
+            result = false to context.getString(R.string.connection_write_failed)
+            return
+        }
         saved()
     }
 

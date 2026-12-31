@@ -11,6 +11,12 @@ import javax.crypto.SecretKey
 class PrefsKeyValue(private val prefs: SharedPreferences) : KeyValueStore {
     override fun get(key: String): String? = prefs.getString(key, null)
 
+    override fun writeTogether(values: Map<String, String?>) {
+        val edit = prefs.edit()
+        for ((key, value) in values) if (value == null) edit.remove(key) else edit.putString(key, value)
+        check(edit.commit()) { "Could not write app settings" }
+    }
+
     override fun put(key: String, value: String?) {
         // commit(): the setup screen reports success only after the value is on disk.
         val ok = prefs.edit().apply { if (value == null) remove(key) else putString(key, value) }.commit()

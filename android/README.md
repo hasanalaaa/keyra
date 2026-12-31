@@ -157,10 +157,19 @@ needs mDNS resolution, which some Android versions lack — use the IP then.
 - Save covers forms where the password field is on the screen being submitted;
   a username from an earlier screen of the same flow is used when Android
   passes it along.
-- On the Android 16 emulator the "Save to Keyra?" confirmation sometimes did
-  not open after tapping Save in Android's prompt (the system delivered the
-  save request while Keyra's app process was frozen, and the form's app had
-  already closed). It opened in the other runs. Not yet checked on a phone.
+- If Android closes the form without displaying the confirmation after you
+  choose Save, open Keyra within one minute to review the pending request.
+  The app holds only the newest request in process memory. Its intent
+  carries an opaque one-use ID. Process death, disconnect, expiry, and a
+  new connection discard a pending request. Recreating an open confirmation
+  closes it. Both direct delivery and foreground recovery were exercised on
+  a disposable Android 16 emulator with a synthetic form. Phone testing is pending.
+- Changing the saved address or its certificate pin requires entering a token
+  again. Saving a different destination clears the phone, output and site
+  choices tied to the old connection. The legacy HTTP profile is still supported.
+  A provisioned lab board requires its full HTTPS address with the SHA-256
+  certificate pin from the private provisioning materials. Never drop the pin
+  or accept a browser certificate warning to get past an error.
 - Typing goes to whatever field is focused on the device Keyra types into.
   Mode B (returning a credential to the form) is deliberately not implemented.
 

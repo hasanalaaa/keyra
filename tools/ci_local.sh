@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs the same jobs as .github/workflows/ci.yml on this machine, from a clean
-# state, so nothing is pushed that CI would reject. Usage: tools/ci_local.sh
+# Runs the core build and test jobs from .github/workflows/ci.yml on this machine, starting from a clean
+# state. GitHub also runs the FIDO interoperability harness and full web e2e. Usage: tools/ci_local.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
@@ -23,6 +23,11 @@ npm --prefix web run build
 git diff --exit-code -- firmware/components/keyra_api/www \
   || { echo "firmware/components/keyra_api/www is out of date: commit the rebuilt assets"; exit 1; }
 
+step "Website and installer checks"
+node --test site/release.test.mjs
+python3 tools/check_enclosure.py
+node site/build.mjs --out "$out/site"
+
 step "Browser extension (clean install, typecheck, unit tests, build, e2e)"
 npm --prefix extension ci --no-audit --no-fund >/dev/null
 npm --prefix extension run typecheck
@@ -44,9 +49,18 @@ source "${IDF_PATH:-$HOME/esp/esp-idf-v6.0.2}/export.sh" >/dev/null
 (cd firmware && idf.py -B "$out/fw-dev" build >/dev/null && echo "dev: ok")
 (cd firmware && idf.py -B "$out/fw-release" \
   -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.release" build >/dev/null && echo "release: ok")
+python3 tools/check_release.py devkitc1 "$out/fw-release/sdkconfig"
 
 step "Board profiles (release, unsigned)"
 tools/build_boards.sh --unsigned --out "$out/boards"
+
+step "Isolated YD HTTPS profile (no device, no signing)"
+python -B tools/signing_drill.py
+python -B tools/test_provision_lab.py
+(cd firmware && idf.py -B "$out/fw-https" -DKEYRA_PROVISIONED=ON \
+  -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.release;boards/yd-esp32-s3.defaults" build >/dev/null)
+test -s "$out/fw-https/keyra_tls.bin"
+python3 tools/check_release.py yd-esp32-s3 "$out/fw-https/sdkconfig"
 
 step "Docs links"
 python3 - "$root" <<'EOF'

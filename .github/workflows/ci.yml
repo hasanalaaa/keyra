@@ -28,6 +28,29 @@ jobs:
       - name: Test
         run: ctest --test-dir build/host --output-on-failure
 
+      - name: Check FIDO interoperability on the simulated HID link
+        run: |
+          python3 -m venv "$RUNNER_TEMP/keyra-fido"
+          "$RUNNER_TEMP/keyra-fido/bin/pip" install fido2==2.3.0
+          "$RUNNER_TEMP/keyra-fido/bin/python" tools/fido_harness.py build/host/keyra_fido/fido_harness
+
+  https-lab:
+    name: Isolated YD HTTPS profile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v6.0.2
+          target: esp32s3
+          path: firmware
+          command: >-
+            python -B ../tools/signing_drill.py &&
+            python -B ../tools/test_provision_lab.py &&
+            idf.py -B build-tls -DKEYRA_PROVISIONED=ON
+            -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.release;boards/yd-esp32-s3.defaults" build
+      - run: test -s firmware/build-tls/keyra_tls.bin && python3 tools/check_release.py yd-esp32-s3 firmware/build-tls/sdkconfig
+
   web:
     name: Web app (typecheck, unit tests, build)
     runs-on: ubuntu-latest
@@ -42,6 +65,18 @@ jobs:
       - run: npm --prefix web run typecheck
       - run: npm --prefix web test
       - run: npm --prefix web run build
+      - name: Verify embedded assets and installer checks
+        run: |
+          git diff --exit-code -- firmware/components/keyra_api/www
+          node --test site/release.test.mjs
+          python3 tools/check_enclosure.py
+          node site/build.mjs --out "$RUNNER_TEMP/keyra-preview"
+      - name: Exercise the web app against the mock
+        timeout-minutes: 30
+        run: |
+          npm --prefix web exec -- playwright install --with-deps chromium
+          node web/e2e/installer.mjs "$RUNNER_TEMP/keyra-preview"
+          npm --prefix web run e2e
 
   extension:
     name: Browser extension (typecheck, unit tests, build, e2e)
@@ -126,6 +161,9 @@ jobs:
           target: esp32s3
           path: firmware
           command: ${{ matrix.command }}
+      - name: Verify release configuration
+        if: matrix.profile == 'release'
+        run: python3 tools/check_release.py devkitc1 firmware/build-release/sdkconfig
       - name: Upload firmware images
         uses: actions/upload-artifact@v4
         with:
@@ -166,6 +204,5 @@ jobs:
           target: esp32s3
           path: firmware
           command: idf.py -B build-${{ matrix.board }} -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.release;boards/${{ matrix.board }}.defaults" build
-      # The image looks for its updates under this id (SPEC §14).
-      - name: Profile names its board
-        run: grep -qx 'CONFIG_KEYRA_BOARD_ID="${{ matrix.board }}"' firmware/build-${{ matrix.board }}/sdkconfig
+      - name: Verify release configuration and board pins
+        run: python3 tools/check_release.py "${{ matrix.board }}" "firmware/build-${{ matrix.board }}/sdkconfig"

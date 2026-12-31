@@ -1,3 +1,4 @@
+#include "transport.hpp"
 #include "routes.hpp"
 
 #include <cctype>
@@ -243,7 +244,7 @@ bool isOwnHost(std::string_view host, std::string_view homeIp) {
 
 bool isAllowedOrigin(std::string_view origin, bool present, std::string_view homeIp) {
   if (!present) return true;  // non-browser clients and same-origin GET-style requests
-  constexpr std::string_view kScheme = "http://";
+  constexpr std::string_view kScheme = transport::kScheme;
   if (origin.substr(0, kScheme.size()) != kScheme) return false;  // includes "null"
   origin.remove_prefix(kScheme.size());
   return !origin.empty() && origin.find('/') == std::string_view::npos && isOwnHost(origin, homeIp);

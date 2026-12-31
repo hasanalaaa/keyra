@@ -19,7 +19,6 @@
         <item quantity="one">Connected. This token can use %1$d login.</item>
         <item quantity="other">Connected. This token can use %1$d logins.</item>
     </plurals>
-    <string name="saved_settings">Saved.</string>
     <string name="err_address">Enter an address such as http://keyra.local or http://192.168.4.1. Plain HTTP is allowed only for addresses on your local network.</string>
     <string name="err_token_format">A token starts with keyra_ followed by 32 letters and digits.</string>
     <string name="err_token_unreadable">The saved token can no longer be read on this phone. Paste the token again.</string>
@@ -28,29 +27,24 @@
     <string name="pins_title">Remembered apps and sites</string>
     <string name="pins_none">None yet. When you pick a login for an app or site, you can remember the choice.</string>
     <string name="pin_row">%1$s → %2$s</string>
-    <string name="remove">Remove</string>
     <string name="privacy_note">This app keeps only Keyra\'s address, the access token (encrypted with a key in the Android Keystore) and the apps and sites you chose. No passwords, usernames or codes are ever stored on the phone.</string>
     <string name="disconnect">Disconnect from Keyra</string>
 
     <!-- Main -->
     <string name="search_hint">Search logins</string>
-    <string name="loading">Loading…</string>
     <string name="empty_list">No logins are available to this token.</string>
     <string name="no_results">No logins match.</string>
-    <string name="menu_refresh">Refresh</string>
     <string name="menu_generate">Generate password</string>
     <string name="menu_settings">Settings</string>
     <string name="retry">Try again</string>
 
     <!-- Arming and waiting -->
-    <string name="type_dialog_title">Type %1$s with Keyra</string>
     <string name="type_username">Type username</string>
     <string name="type_password">Type password</string>
     <string name="type_both">Type username and password</string>
     <string name="type_totp">Type 2FA code</string>
     <string name="arming">Asking Keyra…</string>
     <string name="press_title">Press Keyra\'s button</string>
-    <string name="press_body_type">Put the cursor in the field on the device Keyra types into, then press the button.</string>
     <string name="press_body_save">Keyra saves this login when you press its button.</string>
     <plurals name="seconds_left">
         <item quantity="one">%1$d second left</item>
@@ -120,6 +114,9 @@
     <string name="pick_title">Choose a login</string>
 
     <!-- Save -->
+    <string name="connection_write_failed">Could not save the connection. Check storage and try again.</string>
+    <string name="save_resume">If the confirmation did not open, open Keyra within one minute to review the save.</string>
+    <string name="changed_address">Address or certificate changed. Enter a token for this device.</string>
     <string name="save_title">Save to Keyra?</string>
     <string name="save_body">Keyra adds this login after you press its button. Nothing is kept on the phone.</string>
     <string name="field_title">Title</string>

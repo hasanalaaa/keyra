@@ -9,6 +9,7 @@ import { errorText, isLockedError } from '../lib/errors';
 import { accountCount, passkeyCount, t } from '../lib/i18n';
 import { back } from '../lib/router';
 import { getState, loadEntries, setState, toast } from '../lib/store';
+import { sameExport } from '../lib/sameExport';
 import { minHint } from './common';
 
 export function BackupSheet({ part }: { part: 'backup' | 'restore' }) {
@@ -25,7 +26,15 @@ function BackupPart() {
   // settings.passkeysInBackup decides whether the file holds passkeys; null until known,
   // so the text never claims the wrong thing.
   const [passkeys, setPasskeys] = useState<boolean | null>(null);
-  const ok = Array.from(pass).length >= 12;
+  const [latest, setLatest] = useState<Blob | null>(null);
+  const [result, setResult] = useState<'backupMatch' | 'backupMismatch' | 'backupChecking' | null>(null);
+  const compare = async (file: File) => {
+    if (!latest) return;
+    setResult('backupChecking');
+    const same = await sameExport(latest, file).catch(() => false);
+    setResult(same ? 'backupMatch' : 'backupMismatch');
+  };
+  const ok = passkeys !== null && result !== 'backupChecking' && Array.from(pass).length >= 12;
   // The whole vault leaves Keyra only after a press (SPEC §12.3).
   const gate = usePressGate('backup');
   useEffect(() => {
@@ -36,6 +45,8 @@ function BackupPart() {
   }, []);
 
   const download = async () => {
+    setLatest(null);
+    setResult(null);
     setBusy(true);
     try {
       const blob = await gate.run(() => api.backup(pass));
@@ -50,6 +61,7 @@ function BackupPart() {
       a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 10000);
       setState({ backupAt: Math.floor(Date.now() / 1000) });
+      setLatest(blob);
       toast(t('backupSaved'), 'ok');
       setPass('');
     } catch (e) {
@@ -91,6 +103,18 @@ function BackupPart() {
         <Button icon="download" full loading={busy} disabled={!ok} onClick={() => void download()}>
           {t('backupButton')}
         </Button>
+        {latest && (
+          <label>
+            {t('verifyBackup')}
+            <input type="file" accept=".json,application/json" disabled={result === 'backupChecking'}
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = '';
+                if (file) void compare(file);
+              }} />
+          </label>
+        )}
+        {result && <p role="status">{t(result)}</p>}
       </div>
     </section>
   );

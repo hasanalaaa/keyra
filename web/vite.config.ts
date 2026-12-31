@@ -1,11 +1,19 @@
 import { defineConfig } from 'vitest/config';
-import preact from '@preact/preset-vite';
+import prefresh from '@prefresh/vite';
 
 const mock = 'http://localhost:8787';
 
 export default defineConfig({
   plugins: [
-    preact(),
+    // tsconfig.json supplies the Preact JSX runtime. Only development needs refresh and debug.
+    prefresh(),
+    {
+      name: 'keyra-preact-debug',
+      apply: 'serve',
+      transform(code, id) {
+        if (id.endsWith('/src/main.tsx')) return "import 'preact/debug';\n" + code;
+      },
+    },
     {
       // The font is the one asset every screen needs: start it with the HTML, not after the script runs.
       name: 'keyra-preload-font',

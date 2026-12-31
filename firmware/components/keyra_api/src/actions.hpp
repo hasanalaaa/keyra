@@ -48,6 +48,10 @@ enum class What { Username, Password, Both, Totp, Test, Text, Sequence, Probe };
 enum class Op { Setup, Wifi, Restore, FactoryReset, HomeWifi, TrustBrowser, BlePair,
                 Reveal, Backup, Recovery, Unprotect, Update, DeleteEntry, DeletePasskey, PasskeysBackupOn,
                 TokenCreate, AgentSave, TagCreate };
+// Only operations available without an unlocked session can be polled publicly.
+inline constexpr bool publicOp(Op op) {
+  return op == Op::Setup || op == Op::FactoryReset || op == Op::TrustBrowser;
+}
 // NoUsb: output is USB-only and no computer is plugged in. NoHost: nothing
 // connected on the selected output (auto or Bluetooth). HostChanged: the USB
 // computer the action was armed for went away before the press (SPEC §12.4).

@@ -42,10 +42,21 @@ if (installer) {
   const update = () => {
     const board = radios.find((r) => r.checked && !r.disabled);
     if (board) espButton.setAttribute('manifest', board.dataset.manifest);
+    else espButton.removeAttribute('manifest');
+    ack.disabled = !board;
     if (name) name.textContent = board ? board.dataset.name : '';
     go.disabled = !board || !ack.checked;
   };
-  radios.forEach((r) => r.addEventListener('change', update));
+  const reset = () => {
+    ack.checked = false;
+    for (const r of radios) r.checked = false;
+    update();
+  };
+  radios.forEach((r) => r.addEventListener('change', () => {
+    ack.checked = false;
+    update();
+  }));
+  window.addEventListener('pageshow', reset);
   ack.addEventListener('change', update);
-  update();
+  reset();
 }

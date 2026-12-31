@@ -9,7 +9,7 @@ are needed for the basic build: the board's own button (BOOT on most boards) is 
 | Requirement | Why |
 |---|---|
 | ESP32-S3 (not S2, C3, or the original ESP32) | The native USB-OTG controller types as a keyboard, and the project targets `esp32s3`. |
-| 8 MB flash or more | The partition table is an 8 MB layout (two 3 MB app slots plus a vault partition). A 16 MB board runs the same image and leaves the tail unused. 4 MB boards are not supported. |
+| 8 MB flash or more | The partition table is an 8 MB layout (two 3 MB app slots plus a vault partition). On supported 16 MB boards the same image can move the vault into the upper 8 MiB after firmware confirmation ([SPEC §6.1](SPEC.md)). Preserve the entire flash. 4 MB boards are not supported. |
 | A native USB port (GPIO19/20) wired to a connector | This is the port that talks to the computer as a keyboard. |
 | A button (BOOT on GPIO0 on most boards) | Keyra uses it as the physical confirmation button. |
 | An addressable RGB LED (WS2812), or a plain LED | Status light. Optional in practice: without one, everything works but you lose the visual feedback. A plain LED only blinks (no colours). |

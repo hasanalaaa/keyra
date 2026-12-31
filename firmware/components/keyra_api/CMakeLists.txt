@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS "src/api.cpp" "src/server.cpp" "src/handlers.cpp" "src/http.cpp" "src/json.cpp"
+    SRCS "src/api.cpp" "src/server.cpp" "src/provisioned.cpp" "src/handlers.cpp" "src/http.cpp" "src/json.cpp"
          "src/runtime.cpp" "src/actions.cpp" "src/sessions.cpp" "src/routes.cpp"
          "src/clock.cpp" "src/validate.cpp" "src/settings.cpp" "src/target.cpp"
          "src/trust.cpp" "src/trusted.cpp" "src/handlers_net.cpp" "src/handlers_fido.cpp"
@@ -11,10 +11,15 @@ idf_component_register(
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "src"
     REQUIRES esp_common keyra_net
-    PRIV_REQUIRES esp_http_server esp_http_client esp_timer esp_hw_support esp_app_format app_update nvs_flash heap mbedtls
+    PRIV_REQUIRES esp_https_server esp_http_server esp_http_client esp_timer esp_hw_support esp_app_format app_update nvs_flash heap mbedtls
                   log freertos keyra_vault keyra_hid keyra_io keyra_ble keyra_fido
     # Built by web/ (`npm run build`); committed so the firmware builds without Node.
     EMBED_FILES "www/index.html.gz" "www/assets.pack" "www/manifest.webmanifest" "www/icon-192.png" "www/icon-512.png"
                 "www/apple-touch-icon.png" "www/favicon.svg" "www/tap.html"
 )
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Werror)
+
+idf_build_get_property(keyra_name PROJECT_NAME)
+if(keyra_name STREQUAL "keyra_tls")
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE KEYRA_PROVISIONED=1)
+endif()

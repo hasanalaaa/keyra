@@ -2,7 +2,7 @@
 // Assembles the website into one static folder (default site/dist) for GitHub Pages or a local preview.
 //
 //   node site/build.mjs                                   no firmware: the installer shows the boards, disabled
-//   node site/build.mjs --release DIR --version v0.4.4    DIR holds the release assets (gh release download)
+//   node site/build.mjs --release DIR --version v0.4.7    DIR holds the release assets (gh release download)
 //   node site/build.mjs ... --out DIR                     somewhere else than site/dist
 //
 // It copies the pages, the curated images, screenshots and the font, writes one ESP Web Tools manifest per
@@ -10,7 +10,7 @@
 // board table, the board picker and the release version into both pages. GitHub release downloads send no
 // CORS headers, which is why the binaries are served from the site itself.
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { validatedRelease } from './release.mjs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -92,11 +92,7 @@ if (existsSync(join(root, previews))) {
 // ---------- Boards ----------
 // firmware/boards/boards.json lists the boards; a board is installable when its app is in the release.
 const boardsPath = join(root, 'firmware/boards/boards.json');
-const boards = existsSync(boardsPath) ? JSON.parse(readFileSync(boardsPath, 'utf8')) : [{
-  id: 'devkitc1', name: 'ESP32-S3-DevKitC-1', vendor: 'Espressif',
-  url: 'https://www.espressif.com/en/dev-board/esp32-s3-devkitc-1-en', flash_mb: 8, psram: 'optional',
-  button: 'GPIO0 (BOOT)', led: 'WS2812 on GPIO38', usb: 'native USB port', tested: true, default: true, notes: 'Reference board.',
-}];
+const boards = JSON.parse(readFileSync(boardsPath, 'utf8'));
 if (boards.filter((b) => b.default).length !== 1) fail('boards.json: exactly one default board');
 const appFile = (b) => (b.default ? 'keyra-firmware.bin' : `keyra-firmware-${b.id}.bin`);
 
@@ -105,33 +101,18 @@ const tag = args.release ? args.version : null;
 const available = new Set();
 if (args.release) {
   const rel = resolve(args.release);
-  const offsetsText = readFileSync(join(rel, 'flash-offsets.txt'), 'utf8');
-  const parts = [...offsetsText.matchAll(/^\s*(0x[0-9a-f]+)\s+(\S+\.bin)\s*$/gim)].map((m) => ({ offset: Number(m[1]), file: m[2] }));
-  if (!parts.some((p) => p.file === 'keyra-firmware.bin')) fail('flash-offsets.txt: no keyra-firmware.bin line');
-  if (new Set(parts.map((p) => p.offset)).size !== parts.length) fail('flash-offsets.txt: duplicate offsets');
-
-  const sums = existsSync(join(rel, 'SHA256SUMS'))
-    ? Object.fromEntries(readFileSync(join(rel, 'SHA256SUMS'), 'utf8').trim().split('\n').map((l) => {
-      const [hash, name] = l.trim().split(/\s+/);
-      return [name.replace(/^\.\//, ''), hash];
-    }))
-    : null;
-  if (!sums) console.warn('warning: no SHA256SUMS in the release; binaries not checked');
+  const { parts, manifest: sums, read } = validatedRelease(rel, tag, boards);
   const dir = join(out, 'firmware', tag);
   mkdirSync(dir, { recursive: true });
-  const take = (file) => {
-    const buf = readFileSync(join(rel, file));
-    if (sums) {
-      const want = sums[file] ?? fail(`SHA256SUMS has no ${file}`);
-      if (createHash('sha256').update(buf).digest('hex') !== want) fail(`${file} does not match SHA256SUMS`);
-    }
-    writeFileSync(join(dir, file), buf);
-  };
+  const take = (file) => writeFileSync(join(dir, file), read(file));
   for (const p of parts) if (p.file !== 'keyra-firmware.bin') take(p.file);
-  if (sums) cpSync(join(rel, 'SHA256SUMS'), join(dir, 'SHA256SUMS'));
+  writeFileSync(join(dir, 'SHA256SUMS'), sums);
+  for (const name of ['boards.json', 'flash-offsets.txt', 'provenance.json']) {
+    if (existsSync(join(rel, name))) cpSync(join(rel, name), join(dir, name));
+  }
 
   for (const b of boards) {
-    if (!existsSync(join(rel, appFile(b)))) continue;
+    if (!existsSync(join(rel, appFile(b)))) fail('Missing firmware for ' + b.id);
     take(appFile(b));
     available.add(b.id);
     const manifest = {
@@ -161,7 +142,6 @@ const check = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke
 const tagHtml = (b, t) => (b.tested
   ? `<span class="tag tag-ok">${check}${t.tested}</span>`
   : `<span class="tag tag-muted">${t.untested}</span>`);
-const firstAvailable = boards.find((b) => b.default && available.has(b.id)) ?? boards.find((b) => available.has(b.id));
 
 const fill = (file, lang, prefix) => {
   const t = T[lang];
@@ -171,7 +151,7 @@ const fill = (file, lang, prefix) => {
     const ok = available.has(b.id);
     const meta = ok ? `<bdi>${esc(b.vendor)} · ${esc(b.led)}</bdi>` : (tag ? t.missing : t.none);
     return `          <label class="board-opt"><input type="radio" name="board" value="${b.id}" data-manifest="${prefix}firmware/${b.id}.json" data-name="${esc(b.name)}"` +
-      `${b === firstAvailable ? ' checked' : ''}${ok ? '' : ' disabled'}><span class="board-main"><span class="board-name">${esc(b.name)}</span>` +
+      `${ok ? '' : ' disabled'}><span class="board-main"><span class="board-name">${esc(b.name)}</span>` +
       `<span class="board-meta">${meta}</span></span>${tagHtml(b, t)}</label>`;
   }).join('\n');
   const path = join(out, file);

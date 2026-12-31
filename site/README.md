@@ -31,7 +31,9 @@ python3 -m http.server -d site/dist 8000   # any static server; open http://loca
   the release has its app: `keyra-firmware.bin` for the default board, `keyra-firmware-<id>.bin` for the others.
   The rest stay listed as "Not in this release yet".
 - **Firmware** goes to `dist/firmware/<tag>/`, checked against the release's `SHA256SUMS`; the offsets come from
-  its `flash-offsets.txt`. Each board gets `dist/firmware/<id>.json` (chipFamily ESP32-S3,
+  its `flash-offsets.txt`. The builder rejects missing or ambiguous checksums, unexpected offsets and
+  empty or oversized images. Checksums detect packaging errors. They do not authenticate the publisher.
+  Run `node --test site/release.test.mjs` to verify this contract. Each board gets `dist/firmware/<id>.json` (chipFamily ESP32-S3,
   `new_install_prompt_erase: false`, so ESP Web Tools always erases first). The binaries are served from Pages
   because GitHub release downloads send no CORS headers.
 - **ESP Web Tools** loads from unpkg at a pinned version, and an import map pins the sha384 of every module it

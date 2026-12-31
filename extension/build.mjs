@@ -41,7 +41,7 @@ function manifest(target) {
     m.background = { service_worker: 'background.js' };
     m.minimum_chrome_version = '116';
   }
-  if (target.includes('e2e')) m.host_permissions = ['http://keyra.test/*'];
+  if (target.includes('e2e')) m.host_permissions = ['http://keyra-test.home.arpa/*'];
   return m;
 }
 

@@ -19,7 +19,7 @@
     "shamir-secret-sharing": "0.0.4"
   },
   "devDependencies": {
-    "@preact/preset-vite": "^2.10.6",
+    "@prefresh/vite": "^2.4.12",
     "@resvg/resvg-js": "^2.6.2",
     "@types/pngjs": "^6.0.5",
     "@types/qrcode": "^1.5.6",

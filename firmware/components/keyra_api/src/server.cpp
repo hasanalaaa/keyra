@@ -1,6 +1,8 @@
 // The HTTP front door: captive probes, foreign-Host redirects, static assets
 // and the /api/ dispatch, all through one wildcard handler.
+#include "transport.hpp"
 #include "server.hpp"
+#include "provisioned.hpp"
 
 #include <cstring>
 #include <string>
@@ -74,7 +76,7 @@ esp_err_t sendProbe(httpd_req_t* r, const Probe& p) {
 
 esp_err_t redirectHome(httpd_req_t* r) {
   httpd_resp_set_status(r, "302 Found");
-  httpd_resp_set_hdr(r, "Location", "http://keyra.local/");
+  httpd_resp_set_hdr(r, "Location", transport::kBase);
   httpd_resp_set_hdr(r, "Cache-Control", "no-store");
   return httpd_resp_send(r, nullptr, 0);
 }
@@ -152,7 +154,11 @@ esp_err_t startServer() {
   cfg.uri_match_fn = httpd_uri_match_wildcard;
 
   httpd_handle_t server = nullptr;
+#ifdef KEYRA_PROVISIONED
+  ESP_RETURN_ON_ERROR(provisioned::start(&server, cfg), TAG, "https only");
+#else
   ESP_RETURN_ON_ERROR(httpd_start(&server, &cfg), TAG, "httpd_start");
+#endif
   const httpd_uri_t any = {
       .uri = "/*",
       .method = static_cast<httpd_method_t>(HTTP_ANY),

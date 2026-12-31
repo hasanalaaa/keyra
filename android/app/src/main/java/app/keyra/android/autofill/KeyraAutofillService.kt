@@ -36,7 +36,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 class KeyraAutofillService : AutofillService() {
 
     override fun onFillRequest(request: FillRequest, cancellationSignal: CancellationSignal, callback: FillCallback) {
-        val parsed = StructureParser.parse(request.fillContexts.last().structure, withValues = false)
+        val screen = request.fillContexts.lastOrNull() ?: return callback.onSuccess(null)
+        val parsed = StructureParser.parse(screen.structure, withValues = false)
         if (parsed.target.packageName == packageName || parsed.form.empty) return callback.onSuccess(null)
         val store = appStore(this)
         val api: KeyraApi = try {
@@ -53,7 +54,7 @@ class KeyraAutofillService : AutofillService() {
             val entries = try {
                 api.entries()
             } catch (e: IOException) {
-                Log.i(TAG, "logins unavailable: ${e.message}")
+                Log.i(TAG, "logins unavailable")
                 emptyList()
             }
             if (!cancelled.get()) callback.onSuccess(response(parsed, HostMatcher.match(entries, parsed.target, pinned)))
@@ -94,8 +95,8 @@ class KeyraAutofillService : AutofillService() {
     /**
      * The form's app starts these screens, often while it is closing (a submitted login);
      * Android 14+ treats that as a background start, which the creator must allow.
-     * TODO: the Android 16 emulator still sometimes drops the save screen when this app's
-     * process was frozen before the save request; retire this note once checked on phones.
+     * If Android drops the launch after the form closes, MainActivity can resume the
+     * same request once, within a minute. Process death always discards it.
      */
     private fun launchOptions(): Bundle? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return null
@@ -111,15 +112,16 @@ class KeyraAutofillService : AutofillService() {
     override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) {
         // The username may have been on an earlier screen of the same flow.
         val screens = request.fillContexts.map { StructureParser.parse(it.structure, withValues = true) }
-        val last = screens.last()
+        val last = screens.lastOrNull() ?: return callback.onSuccess()
         val password = last.textOf(last.form.passwords)
         if (password.isEmpty()) {
             Log.i(TAG, "save request without a password (${last.fields.size} fields, ${last.form.passwords.size} password fields)")
             return callback.onSuccess()
         }
-        val username = screens.asReversed().map { it.textOf(it.form.usernames) }.firstOrNull { it.isNotEmpty() } ?: ""
+        val username = screens.asReversed().asSequence().takeWhile { it.target == last.target }
+            .map { it.textOf(it.form.usernames) }.firstOrNull { it.isNotEmpty() } ?: ""
         val intent = SaveActivity.intent(this, last.target, username, password)
-        // Held only in this intent (RAM) until the confirmation screen sends it to Keyra.
+        // The intent carries only a one-use request id. No password crosses this boundary.
         callback.onSuccess(PendingIntent.getActivity(this, SAVE_REQUEST, intent, PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_ONE_SHOT, launchOptions()).intentSender)
     }
 

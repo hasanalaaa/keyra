@@ -56,9 +56,9 @@ async function createToken(name, scope) {
   return r.body;
 }
 
-function mcp(token) {
+function mcp(token, url = BASE) {
   const child = spawn(process.execPath, [SERVER], {
-    env: { ...process.env, KEYRA_URL: BASE, KEYRA_TOKEN: token, KEYRA_POLL_MS: '200' },
+    env: { ...process.env, KEYRA_URL: url, KEYRA_TOKEN: token, KEYRA_POLL_MS: '200' },
     stdio: ['pipe', 'pipe', 'inherit'],
   });
   const waiting = new Map();
@@ -274,5 +274,19 @@ test('a request replaced by a newer one is followed by its own requestId', async
     assert.equal((await agent(other.token, 'GET', '/status?requestId=nope')).status, 400); // (the other token: this one is near its rate limit)
   } finally {
     s.child.kill();
+  }
+});
+
+test('invalid destinations fail locally, without echoing their contents', async () => {
+  for (const url of ['http://example.invalid', 'http://localhost:9876?redacted', 'https://keyra.local/#sha256=redacted']) {
+    const s = mcp('fixture', url);
+    try {
+      const reply = await s.tool('keyra_list_logins', {});
+      assert.equal(reply.isError, true);
+      assert.match(reply.content[0].text, /invalid_address/);
+      assert.doesNotMatch(reply.content[0].text, /redacted/);
+    } finally {
+      s.child.kill();
+    }
   }
 });

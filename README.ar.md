@@ -308,7 +308,7 @@ keyra/
 cmake -S firmware/test/host -B build/host && cmake --build build/host && ctest --test-dir build/host
 
 # نواة FIDO مقابل عميل وخادم python-fido2 (وصلة HID وهمية، بلا لوحة)
-python3 -m venv .venv && .venv/bin/pip install fido2
+python3 -m venv .venv && .venv/bin/pip install fido2==2.3.0
 .venv/bin/python tools/fido_harness.py build/host/keyra_fido/fido_harness
 
 # الويب: فحص الأنواع والاختبارات

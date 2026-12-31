@@ -230,6 +230,13 @@ Status Vault::init() {
 
   Status s = loadMeta();
   if (s == Status::NotInitialized) {
+    // A missing header does not prove the device is empty. Setup deletes old
+    // records, so stop before offering it if any could still belong to a vault.
+    for (const char* dir : {kEntryDir, "f", bucket::kDir}) {
+      std::vector<std::string> names;
+      if (!fs_->list(dir, names)) return Status::StorageError;
+      if (!names.empty()) return Status::Corrupt;
+    }
     ready_ = true;
     return Status::Ok;
   }

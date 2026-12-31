@@ -3,6 +3,8 @@ package app.keyra.android.autofill
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
+import android.widget.Toast
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -52,7 +54,7 @@ import java.security.GeneralSecurityException
 
 /**
  * "Save to Keyra?" after a sign-in or sign-up. The values live only in this screen's memory
- * (and the intent that opened it); they are sent to Keyra once and Keyra stores them only
+ * and the short-lived in-process handoff. Keyra stores them only
  * after its button is pressed. Nothing is written on the phone.
  */
 class SaveActivity : ComponentActivity() {
@@ -64,11 +66,13 @@ class SaveActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         // Rebuilt after the process died: the values are gone on purpose.
         if (savedInstanceState != null) return finish()
-        username = intent.getStringExtra(EXTRA_USERNAME).orEmpty()
-        password = intent.getStringExtra(EXTRA_PASSWORD).orEmpty()
-        intent.removeExtra(EXTRA_PASSWORD)
-        val url = intent.getStringExtra(EXTRA_URL).orEmpty()
-        val initialTitle = intent.getStringExtra(EXTRA_TITLE).orEmpty()
+        val request = intent.getStringExtra(EXTRA_REQUEST) ?: return finish()
+        val draft = slot.take(request) ?: return finish()
+        username = draft.username
+        password = draft.password
+        val web = draft.target.webDomain?.let(HostMatcher::normalize)
+        val url = if (web != null) "https://$web" else "androidapp://${draft.target.packageName}"
+        val initialTitle = AutofillAuthActivity.label(this, draft.target).removePrefix("www.")
         val length = password.length
         val apiResult: Result<KeyraApi?> = runCatching { Keyra.api(this) }
         val setupError = when {
@@ -159,20 +163,25 @@ class SaveActivity : ComponentActivity() {
     }
 
     companion object {
-        private const val EXTRA_TITLE = "title"
-        private const val EXTRA_URL = "url"
-        private const val EXTRA_USERNAME = "username"
-        private const val EXTRA_PASSWORD = "password"
+        private const val EXTRA_REQUEST = "request"
+        private val slot = SaveSlot(SystemClock::elapsedRealtime)
+
+        private fun launch(context: Context, request: String) =
+            Intent(context, SaveActivity::class.java).putExtra(EXTRA_REQUEST, request)
+
+        fun discardPending() = slot.clear()
+
+        fun pendingIntent(context: Context): Intent? = slot.pending()?.let { launch(context, it) }
 
         fun intent(context: Context, target: Target, username: String, password: String): Intent {
-            val web = target.webDomain?.let(HostMatcher::normalize)
-            // androidapp://<package>: Keyra's host for it is the package, which matches the app later.
-            val url = if (web != null) "https://$web" else "androidapp://${target.packageName}"
-            return Intent(context, SaveActivity::class.java)
-                .putExtra(EXTRA_TITLE, AutofillAuthActivity.label(context, target).removePrefix("www."))
-                .putExtra(EXTRA_URL, url)
-                .putExtra(EXTRA_USERNAME, username)
-                .putExtra(EXTRA_PASSWORD, password)
+            val request = slot.offer(SaveDraft(target, username, password))
+            val app = context.applicationContext
+            Keyra.main.postDelayed({
+                if (slot.pending() == request) Toast.makeText(app, R.string.save_resume, Toast.LENGTH_LONG).show()
+            }, 2000L)
+            // Capture neither the user input nor the activity in the timer.
+            Keyra.main.postDelayed({ slot.pending() }, SaveSlot.LIFETIME_MS)
+            return launch(context, request)
         }
     }
 }

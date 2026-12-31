@@ -11,6 +11,7 @@ import javax.crypto.spec.GCMParameterSpec
 interface KeyValueStore {
     fun get(key: String): String?
     fun put(key: String, value: String?)
+    fun writeTogether(values: Map<String, String?>)
 }
 
 /** Encrypts small values. */
@@ -74,6 +75,23 @@ class AppStore(private val kv: KeyValueStore, private val box: SecretBox) {
         }
         set(v) = kv.put(K_TOKEN, v?.let { Base64.getEncoder().encodeToString(box.seal(it.toByteArray(Charsets.UTF_8))) })
 
+    // The destination and its credential must change together. Seal first so a
+    // Keystore failure leaves the working connection untouched.
+    fun connect(destination: String, value: String) = synchronized(connectionLock) {
+        val sealed = Base64.getEncoder().encodeToString(box.seal(value.toByteArray(Charsets.UTF_8)))
+        val fields = mutableMapOf<String, String?>(K_ADDRESS to destination, K_TOKEN to sealed)
+        if (destination != address) {
+            for (key in listOf(K_PINS, K_PHONE, K_TARGET)) fields[key] = null
+        }
+        kv.writeTogether(fields)
+    }
+
+    fun connection(): Pair<String, String>? = synchronized(connectionLock) {
+        val destination = address ?: return null
+        val secret = token ?: return null
+        destination to secret
+    }
+
     val configured: Boolean get() = address != null && kv.get(K_TOKEN) != null
 
     /** Where the app's own typing goes: "usb", a bond address, or null = Keyra's own choice. */
@@ -110,10 +128,13 @@ class AppStore(private val kv: KeyValueStore, private val box: SecretBox) {
 
     /** Forgets everything (Settings → Disconnect). */
     fun clear() {
-        listOf(K_ADDRESS, K_TOKEN, K_PINS, K_TARGET, K_PHONE).forEach { kv.put(it, null) }
+        synchronized(connectionLock) {
+            kv.writeTogether(listOf(K_ADDRESS, K_TOKEN, K_PINS, K_TARGET, K_PHONE).associateWith { null })
+        }
     }
 
     private companion object {
+        val connectionLock = Any()
         const val K_ADDRESS = "address"
         const val K_TOKEN = "token"
         const val K_PINS = "pins"

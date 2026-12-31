@@ -12,6 +12,7 @@
 #include "nvs.h"
 #include "host_os.hpp"
 #include "validate.hpp"
+#include "provisioned.hpp"
 
 namespace keyra::settings {
 namespace {
@@ -108,6 +109,11 @@ esp_err_t load() {
   }
   std::lock_guard<std::mutex> lock(g_mu);
   g_cache = sanitized(s);
+#ifdef KEYRA_PROVISIONED
+  // Use the factory credential only on this board. Do not start Wi-Fi with the legacy default.
+  if (g_cache.wifiPassword == api::validate::kDefaultWifiPassword)
+    return api::provisioned::setupPassword(g_cache.wifiPassword);
+#endif
   return ESP_OK;
 }
 
@@ -178,6 +184,10 @@ esp_err_t erase() {
   nvs_close(h);
   ESP_RETURN_ON_ERROR(err, TAG, "erase");
   g_cache = Settings{};
+#ifdef KEYRA_PROVISIONED
+  vault::wipe(g_cache.wifiPassword);
+  return api::provisioned::setupPassword(g_cache.wifiPassword);
+#endif
   return ESP_OK;
 }
 

@@ -194,8 +194,7 @@ std::optional<Machine::Armed> Machine::awaitPresence(Op op, Commit commit, const
 void Machine::dropSessionItems() {
   std::lock_guard<std::mutex> lock(mu_);
   if (typing_) typingWithdrawn_ = true;  // no next sequence part after the lock
-  const bool sessionOp = kind_ == Kind::Presence && op_ != Op::Setup && op_ != Op::FactoryReset &&
-                         op_ != Op::TrustBrowser;
+  const bool sessionOp = kind_ == Kind::Presence && !publicOp(op_);
   if (kind_ == Kind::Type) lastLocked(req_, Code::Cancelled, now_());
   if (sessionOp) recordOpLocked(op_, OpCode::Cancelled, now_());
   if (kind_ == Kind::Type || sessionOp) clearSlotLocked();

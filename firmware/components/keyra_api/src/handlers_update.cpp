@@ -107,7 +107,7 @@ class Stage {
       return err == ESP_ERR_OTA_VALIDATE_FAILED ? "bad_signature" : "flash_failed";
     }
     esp_app_desc_t next{};
-    if (esp_ota_get_partition_description(part_, &next) != ESP_OK || std::string_view(next.project_name) != "keyra")
+    if (esp_ota_get_partition_description(part_, &next) != ESP_OK || std::string_view(next.project_name) != esp_app_get_description()->project_name)
       return "bad_image";
     const char* running = esp_app_get_description()->version;
     if (!version::mayInstall(next.version, running)) return "downgrade";
@@ -226,7 +226,12 @@ struct Release {
 
 // The repository's latest release that carries this board's image.
 const char* latestRelease(Release& out) {
+  // Separate asset names prevent a provisioned board selecting the public HTTP image.
+#ifdef KEYRA_PROVISIONED
+  const std::string assetName = "keyra-tls-" CONFIG_KEYRA_BOARD_ID ".bin";
+#else
   const std::string assetName = version::assetName(CONFIG_KEYRA_BOARD_ID);
+#endif
   const std::string url = std::string("https://api.github.com/repos/") + CONFIG_KEYRA_UPDATE_REPO + "/releases/latest";
   esp_http_client_handle_t c = client(url, false);
   if (!c) return "network";

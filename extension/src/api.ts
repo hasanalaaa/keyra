@@ -101,6 +101,12 @@ export function normalizeAddress(input: string): string | null {
     return null;
   }
   if ((u.protocol !== 'http:' && u.protocol !== 'https:') || !u.hostname || u.username || u.password) return null;
+  if (u.hash) return null; // Never silently discard an Android certificate pin.
+  const h = u.hostname.toLowerCase().replace(/\.$/, '');
+  const local = h === 'localhost' || h === 'keyra' || h.endsWith('.local') || h.endsWith('.home.arpa') ||
+    /^(?:10|127|192\.168|169\.254|172\.(?:1[6-9]|2\d|3[01]))\.[\d.]+$/.test(h) ||
+    /^\[(?:::1|f[cd][0-9a-f]{2}:.*|fe[89ab][0-9a-f]:.*)\]$/.test(h);
+  if (u.protocol === 'http:' && !local) return null;
   return u.origin;
 }
 
@@ -112,6 +118,8 @@ const CODES = new Set<ErrorCode>(['locked', 'invalid_token', 'rate_limited', 'ho
 export const requestIdOf = (v: unknown): string | undefined => (typeof v === 'string' && /^[0-9a-f]{32}$/.test(v) ? v : undefined);
 
 export function createClient(opts: { address: string; token?: string; fetch?: typeof fetch; timeoutMs?: number }): Client {
+  const address = normalizeAddress(opts.address);
+  if (!address) throw new KeyraError('invalid');
   const doFetch = opts.fetch ?? fetch.bind(globalThis);
   const timeoutMs = opts.timeoutMs ?? 8000;
 
@@ -122,7 +130,8 @@ export function createClient(opts: { address: string; token?: string; fetch?: ty
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     let res: Response;
     try {
-      res = await doFetch(opts.address + path, {
+      res = await doFetch(address + path, {
+        redirect: 'error',
         method,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),

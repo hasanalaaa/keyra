@@ -3,7 +3,6 @@ package app.keyra.android
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
-import java.net.ServerSocket
 import java.net.URL
 import java.util.concurrent.TimeUnit
 
@@ -107,24 +106,33 @@ class MockKeyra private constructor(private val process: Process, val port: Int)
         }
 
         fun start(): MockKeyra {
-            val port = ServerSocket(0).use { it.localPort }
+            // Keep the socket reserved from allocation to use. A probe followed by a
+            // second bind could race parallel browser and Android suites.
             val pb = ProcessBuilder(node, mockPath).redirectErrorStream(true)
-            pb.environment()["PORT"] = port.toString()
-            pb.redirectOutput(File.createTempFile("keyra-mock", ".log"))
+            pb.environment()["PORT"] = "0"
+            pb.environment()["MOCK_BIND"] = "127.0.0.1"
             val process = pb.start()
-            val deadline = System.currentTimeMillis() + 15_000
-            while (System.currentTimeMillis() < deadline) {
-                check(process.isAlive) { "mock exited with ${process.exitValue()}" }
-                try {
-                    val c = URL("http://localhost:$port/api/state").openConnection() as HttpURLConnection
-                    c.connectTimeout = 500
-                    if (c.responseCode == 200) return MockKeyra(process, port)
-                } catch (_: java.io.IOException) {
-                    Thread.sleep(100)
+            val reader = process.inputStream.bufferedReader()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+            try {
+                while (System.nanoTime() < deadline) {
+                    check(process.isAlive) { "mock exited with ${process.exitValue()}" }
+                    if (reader.ready()) {
+                        val line = reader.readLine() ?: break
+                        if (line.startsWith("Keyra mock on http://localhost:")) {
+                            val port = line.substringAfterLast(':').toInt()
+                            require(port in 1..65535)
+                            return MockKeyra(process, port)
+                        }
+                    } else {
+                        Thread.sleep(25)
+                    }
                 }
+                error("mock did not start")
+            } catch (e: Exception) {
+                process.destroy()
+                throw e
             }
-            process.destroy()
-            error("mock did not start")
         }
     }
 }

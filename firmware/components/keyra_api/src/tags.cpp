@@ -1,3 +1,4 @@
+#include "transport.hpp"
 #include "tags.hpp"
 
 #include <algorithm>
@@ -139,11 +140,11 @@ bool wellFormedSecret(std::string_view s) {
 }
 
 std::string simpleUrl(uint32_t id, std::string_view secret) {
-  return "http://" + std::string(kHost) + "/t/" + std::to_string(id) + "/" + std::string(secret);
+  return transport::kScheme + std::string(kHost) + "/t/" + std::to_string(id) + "/" + std::string(secret);
 }
 
 std::string secureUrl(uint32_t id) {
-  return "http://" + std::string(kHost) + "/t/" + std::to_string(id) + "?p=" + std::string(32, '0') + "&m=" +
+  return transport::kScheme + std::string(kHost) + "/t/" + std::to_string(id) + "?p=" + std::string(32, '0') + "&m=" +
          std::string(16, '0');
 }
 

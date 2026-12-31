@@ -293,7 +293,7 @@
           </tbody>
         </table>
       </div>
-      <p class="small" style="margin-block-start:16px">“Tested on hardware” means someone ran this exact build on that board. Other boards are expected to work; <a href="https://github.com/hasanalaaa/keyra/issues">reports are welcome</a>. Pins and options: <a href="https://github.com/hasanalaaa/keyra/blob/main/docs/HARDWARE.md">HARDWARE.md</a>.</p>
+      <p class="small" style="margin-block-start:16px">“Tested on hardware” means this board profile has run on a physical board. It does not certify every release or hardware revision. Other boards are expected to work; <a href="https://github.com/hasanalaaa/keyra/issues">reports are welcome</a>. Pins and options: <a href="https://github.com/hasanalaaa/keyra/blob/main/docs/HARDWARE.md">HARDWARE.md</a>.</p>
     </div>
   </div>
 </section>
@@ -328,7 +328,7 @@
           <legend>Your board</legend>
 <!-- @boards:picker -->
         </fieldset>
-        <label class="ack"><input type="checkbox" data-ack><span>I understand this erases everything on the board.</span></label>
+        <label class="ack"><input type="checkbox" data-ack><span>I checked the board model. This is a first installation and will erase everything. For an existing vault, use Update in Keyra.</span></label>
         <div class="install-btn">
           <esp-web-install-button manifest="">
             <button slot="activate" class="btn btn-primary btn-lg" type="button" data-install-btn disabled><span>Install on <bdi data-board-name>your board</bdi></span></button>

@@ -1,3 +1,4 @@
+#include "transport.hpp"
 #include "trusted.hpp"
 
 #include <memory>
@@ -138,7 +139,7 @@ esp_err_t requestApproval(httpd_req_t* r) {
                            "Keyra is waiting for another request; long-press its button to cancel it");
   }
   // Session cookie until approved; the successful unlock renews it for a year.
-  const std::string cookie = "kt=" + token + "; HttpOnly; SameSite=Strict; Path=/";
+  const std::string cookie = "kt=" + token + transport::kCookie;
   httpd_resp_set_hdr(r, "Set-Cookie", cookie.c_str());
   json::Ptr o(cJSON_CreateObject());
   cJSON_AddStringToObject(o.get(), "awaiting", "button");
@@ -189,7 +190,8 @@ esp_err_t revoke(httpd_req_t* r, uint32_t id) {
   const std::vector<std::string> ended = sessions().endTrusted(id);
   for (const std::string& t : ended) machine().cancelOwned(t);
   ESP_LOGI(TAG, "browser trust revoked; %u session(s) ended", unsigned(ended.size()));
-  if (wasCurrent) httpd_resp_set_hdr(r, "Set-Cookie", "kt=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0");
+  const std::string expired = std::string("kt=") + transport::kCookie + "; Max-Age=0";
+  if (wasCurrent) httpd_resp_set_hdr(r, "Set-Cookie", expired.c_str());
   return http::sendEmpty(r, http::k204);
 }
 

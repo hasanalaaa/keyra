@@ -70,7 +70,7 @@ await new Promise((resolve, reject) => {
   mockProc.on('exit', (c) => reject(new Error(`mock exited (${c})`)));
 });
 const local = `http://localhost:${port}`; // the test's own session (the human's phone)
-const ADDRESS = `http://keyra.test:${port}`; // what the extension talks to
+const ADDRESS = `http://keyra-test.home.arpa:${port}`; // what the extension talks to
 const button = async (press = 'short') => (await (await fetch(`${local}/__mock/button`, { method: 'POST', body: JSON.stringify({ press }) })).json()).result;
 
 let cookie = '';
@@ -119,11 +119,11 @@ async function launch(lang) {
       `--disable-extensions-except=${DIST[lang]}`,
       `--load-extension=${DIST[lang]}`,
       `--lang=${lang === 'ar' ? 'ar' : 'en-US'}`,
-      '--host-resolver-rules=MAP keyra.test 127.0.0.1, MAP github.com 127.0.0.1, MAP evil.example 127.0.0.1, MAP newsite.example 127.0.0.1',
+      '--host-resolver-rules=MAP keyra-test.home.arpa 127.0.0.1, MAP github.com 127.0.0.1, MAP evil.example 127.0.0.1, MAP newsite.example 127.0.0.1',
     ],
   });
   await ctx.addInitScript((l) => {
-    if (location.hostname === 'keyra.test') localStorage.setItem('keyra.lang', l);
+    if (location.hostname === 'keyra-test.home.arpa') localStorage.setItem('keyra.lang', l);
   }, lang);
   let sw = ctx.serviceWorkers()[0];
   sw ??= await ctx.waitForEvent('serviceworker');
@@ -190,6 +190,8 @@ async function functional() {
   const pairTab = b.ctx.waitForEvent('page');
   await pop.locator('[data-testid=connect]').click();
   const kp = await pairTab;
+  const beforeApproval = await pop.evaluate(() => chrome.storage.local.get(['address', 'tokenSealed']));
+  check(!beforeApproval.address && !beforeApproval.tokenSealed, 'pairing has not yet changed the saved destination or token');
   await kp.waitForLoadState();
   check(/#\/connect\?ext=Chrome(%20| )on/.test(kp.url()) && /&n=[A-Za-z0-9_-]{22}$/.test(kp.url()), `Keyra opens #/connect with the name and a 128-bit nonce (${kp.url().replace(/n=.*/, 'n=…')})`);
   // Pages an extension opens skip the context's init scripts: pick the web app's language here

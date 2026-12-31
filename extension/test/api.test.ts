@@ -55,6 +55,20 @@ describe('address', () => {
     expect(normalizeAddress('ftp://keyra.local')).toBeNull();
     expect(normalizeAddress('http://user:pw@keyra.local')).toBeNull();
     expect(normalizeAddress('')).toBeNull();
+    expect(normalizeAddress('http://example.org')).toBeNull();
+    expect(normalizeAddress('http://172.32.2.4')).toBeNull();
+    expect(normalizeAddress('http://172.31.2.4')).toBe('http://172.31.2.4');
+    expect(normalizeAddress('https://keyra.local/#sha256=' + 'a'.repeat(64))).toBeNull();
+    expect(() => createClient({ address: 'http://example.org' })).toThrow();
+  });
+  it('does not follow redirects with device requests', async () => {
+    let policy: RequestRedirect | undefined;
+    const client = createClient({ address: 'keyra.local', fetch: async (_, init) => {
+      policy = init?.redirect;
+      return Response.json({ initialized: true, unlocked: false, device: { name: 'Test' } });
+    } });
+    await client.state();
+    expect(policy).toBe('error');
   });
 });
 

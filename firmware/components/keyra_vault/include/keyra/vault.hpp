@@ -52,6 +52,8 @@ enum class Status {
 };
 
 Status init();  // mount storage, load meta
+// False during startup and when storage could not be opened safely.
+bool storageReady();
 bool initialized();
 bool unlocked();
 // Changes on every unlock (sessions are tied to the unlock they were made in).

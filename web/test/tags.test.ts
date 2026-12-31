@@ -19,7 +19,9 @@ describe('NFC tag SDM offsets', () => {
   it('grows with the id and refuses anything else', () => {
     expect(sdmOffsets('http://keyra.local/t/4294967295?p=00000000000000000000000000000000&m=0000000000000000')).toEqual({ picc: 34, mac: 69 });
     expect(sdmOffsets('http://keyra.local/t/12/abcdefghijklmnopqrstuvwx')).toBeNull();
-    expect(sdmOffsets('https://keyra.local/t/1?p=00000000000000000000000000000000&m=0000000000000000')).toBeNull();
+    const secure = 'https://keyra.local/t/1?p=00000000000000000000000000000000&m=0000000000000000';
+    expect(sdmOffsets(secure)).toEqual({ picc: 25, mac: 60 });
+    expect(sdmOffsets(secure.replace('keyra.local', 'other.local'))).toBeNull();
   });
 
   it('writes offsets as hex and decimal', () => {

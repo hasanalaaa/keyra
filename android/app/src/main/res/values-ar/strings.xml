@@ -23,7 +23,6 @@
         <item quantity="many">تم الاتصال. يستطيع هذا الرمز استعمال %1$d حسابًا.</item>
         <item quantity="other">تم الاتصال. يستطيع هذا الرمز استعمال %1$d حساب.</item>
     </plurals>
-    <string name="saved_settings">تم الحفظ.</string>
     <string name="err_address">أدخل عنوانًا مثل http://keyra.local أو http://192.168.4.1. يُسمح بـ HTTP العادي فقط للعناوين داخل شبكتك المحلية.</string>
     <string name="err_token_format">يبدأ رمز الوصول بـ keyra_ ويتبعه 32 حرفًا إنجليزيًا صغيرًا أو رقمًا من 2 إلى 7.</string>
     <string name="err_token_unreadable">لم يعد ممكنًا قراءة الرمز المحفوظ على هذا الهاتف. الصق الرمز مرة أخرى.</string>
@@ -32,29 +31,24 @@
     <string name="pins_title">اختيارات الحسابات المحفوظة</string>
     <string name="pins_none">لا شيء بعد. عندما تختار بيانات دخول لتطبيق أو موقع يمكنك أن تحفظ اختيارك.</string>
     <string name="pin_row">%2$s لـ %1$s</string>
-    <string name="remove">إزالة</string>
     <string name="privacy_note">يحتفظ هذا التطبيق فقط بعنوان Keyra، ورمز الوصول (مشفّرًا بمفتاح في Android Keystore)، والتطبيقات والمواقع التي اخترتها. لا تُحفظ على الهاتف أي كلمة مرور أو اسم مستخدم أو رمز تحقق.</string>
     <string name="disconnect">قطع الاتصال بـ Keyra</string>
 
     <!-- الشاشة الرئيسية -->
     <string name="search_hint">ابحث في الحسابات</string>
-    <string name="loading">جارٍ التحميل…</string>
     <string name="empty_list">لا توجد حسابات متاحة لهذا الرمز.</string>
     <string name="no_results">لا توجد حسابات مطابقة.</string>
-    <string name="menu_refresh">تحديث</string>
     <string name="menu_generate">توليد كلمة مرور</string>
     <string name="menu_settings">الإعدادات</string>
     <string name="retry">إعادة المحاولة</string>
 
     <!-- التجهيز والانتظار -->
-    <string name="type_dialog_title">كتابة %1$s بواسطة Keyra</string>
     <string name="type_username">اكتب اسم المستخدم</string>
     <string name="type_password">اكتب كلمة المرور</string>
     <string name="type_both">اكتب اسم المستخدم وكلمة المرور</string>
     <string name="type_totp">اكتب رمز التحقق</string>
     <string name="arming">جارٍ إرسال الطلب إلى Keyra…</string>
     <string name="press_title">اضغط زر Keyra</string>
-    <string name="press_body_type">ضع المؤشر في الحقل على الجهاز الذي يكتب فيه Keyra، ثم اضغط الزر.</string>
     <string name="press_body_save">يحفظ Keyra بيانات الدخول هذه عندما تضغط زرّه.</string>
     <plurals name="seconds_left">
         <item quantity="zero">انتهى وقت الانتظار</item>
@@ -132,6 +126,9 @@
     <string name="pick_title">اختر حسابًا</string>
 
     <!-- الحفظ -->
+    <string name="connection_write_failed">تعذّر حفظ الاتصال. تحقّق من مساحة التخزين وأعد المحاولة.</string>
+    <string name="save_resume">إذا لم يظهر التأكيد، افتح Keyra خلال دقيقة لمراجعة طلب الحفظ.</string>
+    <string name="changed_address">تغيّر العنوان أو الشهادة. أدخل رمز الجهاز المطلوب.</string>
     <string name="save_title">الحفظ في Keyra؟</string>
     <string name="save_body">يضيف Keyra هذا الحساب بعد أن تضغط زرّه. لا يحتفظ الهاتف بهذه البيانات.</string>
     <string name="field_title">اسم الحساب</string>

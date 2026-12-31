@@ -23,8 +23,8 @@ object Keyra {
     /** The client for the stored address and token, or null when the app is not set up. */
     fun api(context: Context): KeyraApi? {
         val store = appStore(context)
-        if (!store.configured) return null
-        return api(context, store.address ?: return null, store.token ?: return null)
+        val (address, token) = store.connection() ?: return null
+        return api(context, address, token)
     }
 
     fun api(context: Context, address: String, token: String): KeyraApi =

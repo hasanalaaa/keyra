@@ -11,7 +11,18 @@
 // password, a username or a 2FA secret, so no tool result can contain one.
 import { createInterface } from 'node:readline';
 
-const URL_BASE = (process.env.KEYRA_URL || 'http://keyra.local').replace(/\/+$/, '');
+function origin(input) {
+  let u;
+  try { u = new URL(input); } catch { return null; }
+  if (!['https:', 'http:'].includes(u.protocol) || u.username || u.password || u.hash || u.search || u.pathname !== '/') return null;
+  const h = u.hostname.toLowerCase().replace(/\.$/, '');
+  const local = h === 'localhost' || h === 'keyra' || h.endsWith('.local') || h.endsWith('.home.arpa') ||
+    /^(?:10|127|192\.168|169\.254|172\.(?:1[6-9]|2\d|3[01]))\.[\d.]+$/.test(h) ||
+    /^\[(?:::1|f[cd][0-9a-f]{2}:.*|fe[89ab][0-9a-f]:.*)\]$/.test(h);
+  if (u.protocol === 'http:' && !local) return null;
+  return u.origin;
+}
+const URL_BASE = origin(process.env.KEYRA_URL || 'http://keyra.local');
 const TOKEN = process.env.KEYRA_TOKEN || '';
 // How often keyra_type_login asks whether the press happened (Keyra allows 10 requests per 10 s).
 const POLL_MS = Math.max(200, Number(process.env.KEYRA_POLL_MS) || 2000);
@@ -59,11 +70,13 @@ class KeyraError extends Error {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function call(method, path, body) {
+  if (!URL_BASE) throw new KeyraError(0, 'invalid_address', 'Use a local HTTP origin or a trusted HTTPS origin.');
   if (!TOKEN) throw new KeyraError(0, 'no_token', 'KEYRA_TOKEN is not set: create a token in Keyra → Settings → Apps and agents.');
   let res;
   try {
     res = await fetch(`${URL_BASE}/api/agent${path}`, {
       method,
+      redirect: 'error',
       headers: {
         Authorization: `Bearer ${TOKEN}`,
         'X-Keyra-Time': String(Date.now()),

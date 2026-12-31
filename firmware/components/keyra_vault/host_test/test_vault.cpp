@@ -12,7 +12,7 @@ TEST(before_init_and_setup) {
   uint32_t retry = 123;
   CHECK(r->setup(kPass) == Status::StorageError);  // init() not called yet
   CHECK(r->init() == Status::Ok);
-  CHECK(!r->initialized() && !r->unlocked());
+  CHECK(r->storageReady() && !r->initialized() && !r->unlocked());
   CHECK(r->unlock(kPass, &retry) == Status::NotInitialized);
   CHECK(retry == 0);
   std::vector<Entry> out;
@@ -320,6 +320,27 @@ TEST(atomic_write_crash_keeps_old_state) {
   }
 }
 
+TEST(missing_meta_with_records_is_not_a_fresh_board) {
+  auto r = Rig::ready();
+  Entry e = sample("preserve");
+  CHECK((*r)->put(e) == Status::Ok);
+  (*r)->lock();
+  const auto original = r->storage.files;
+  r->storage.files.erase("meta.bin");
+  const auto before = r->storage.files;
+  r->reboot();
+  CHECK((*r)->init() == Status::Corrupt);
+  CHECK(!(*r)->storageReady());
+  CHECK((*r)->setup(kPass) == Status::StorageError);
+  CHECK(r->storage.files == before);
+  r->storage.files["meta.bin"] = original.at("meta.bin");
+  r->reboot();
+  CHECK((*r)->init() == Status::Ok && (*r)->storageReady());
+  CHECK((*r)->unlock(kPass, nullptr) == Status::Ok);
+  std::vector<Entry> found;
+  CHECK((*r)->list(found) == Status::Ok && found.size() == 1 && found[0].id == e.id);
+}
+
 TEST(crash_during_setup_and_passphrase_change) {
   {
     Rig r;
@@ -385,6 +406,7 @@ TEST(tamper_is_corrupt_not_wrong_passphrase) {
     r->storage.files["meta.bin"][0] = 'X';
     r->reboot();
     CHECK((*r)->init() == Status::Corrupt);
+    CHECK(!(*r)->storageReady());
     CHECK((*r)->factoryReset() == Status::Ok);  // the way out
     CHECK(!(*r)->initialized());
     CHECK((*r)->setup(kPass) == Status::Ok);

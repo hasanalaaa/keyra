@@ -56,3 +56,11 @@ target_link_libraries(keyra_api_companion_test PRIVATE keyra_hid_keymap keyra_va
 target_link_libraries(keyra_api_tags_test PRIVATE keyra_hid_keymap keyra_vault_host)
 # Records go through the real vault core (keyra_vault_host).
 target_link_libraries(keyra_api_records_test PRIVATE keyra_hid_keymap keyra_vault_host)
+
+add_executable(keyra_api_tls_test tls_test.cpp ../src/routes.cpp ../src/validate.cpp
+               ../src/clock.cpp ../../keyra_ble/src/policy.cpp)
+target_compile_definitions(keyra_api_tls_test PRIVATE KEYRA_PROVISIONED=1)
+target_include_directories(keyra_api_tls_test PRIVATE ../src ../include ../../keyra_net/include
+                           ../../keyra_ble/include ../../keyra_ble/host_test/stub)
+add_test(NAME keyra_api_tls COMMAND keyra_api_tls_test)
+target_link_libraries(keyra_api_tls_test PRIVATE keyra_hid_keymap)

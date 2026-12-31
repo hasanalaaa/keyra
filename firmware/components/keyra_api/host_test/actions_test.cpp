@@ -8,6 +8,9 @@
 
 using namespace keyra::actions;
 
+static_assert(publicOp(Op::Setup) && publicOp(Op::TrustBrowser) && publicOp(Op::FactoryReset));
+static_assert(!publicOp(Op::Backup) && !publicOp(Op::Reveal) && !publicOp(Op::BlePair) && !publicOp(Op::Restore));
+
 namespace {
 
 bool withdrew(keyra::actions::Machine::Withdraw w) { return w == keyra::actions::Machine::Withdraw::Cancelled; }

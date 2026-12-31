@@ -89,7 +89,11 @@ class KeyraApi(
     private val opener: ConnectionOpener = ConnectionOpener { it.openConnection() as HttpURLConnection },
     private val timeoutMs: Int = 8000,
 ) {
-    private val base = requireNotNull(KeyraAddress.normalize(baseUrl)) { "Not a local Keyra address: $baseUrl" }
+    private val address = requireNotNull(KeyraAddress.normalize(baseUrl)) { "Invalid Keyra address" }
+    private val base = address.substringBefore('#')
+    private val pinnedTls by lazy {
+        address.substringAfter("#sha256=", "").takeIf { it.isNotEmpty() }?.let { pinnedFactory(it) }
+    }
 
     init {
         require(TOKEN_RE.matches(token)) { "Malformed access token" }
@@ -186,6 +190,10 @@ class KeyraApi(
     private fun call(method: String, path: String, body: JSONObject? = null): JSONObject {
         val conn = opener.open(URL("$base/api/agent/$path"))
         try {
+            pinnedTls?.let {
+                if (conn !is javax.net.ssl.HttpsURLConnection) throw IOException("HTTPS required")
+                conn.sslSocketFactory = it
+            }
             conn.requestMethod = method
             conn.connectTimeout = timeoutMs
             conn.readTimeout = timeoutMs
@@ -201,6 +209,7 @@ class KeyraApi(
                 conn.outputStream.use { it.write(bytes) }
             }
             val status = conn.responseCode
+            if (status in 300..399) throw IOException("Keyra redirects are disabled")
             val stream = if (status >= 400) conn.errorStream else conn.inputStream
             val text = stream?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
             if (status >= 400) throw error(status, text, conn.getHeaderField("Retry-After"))

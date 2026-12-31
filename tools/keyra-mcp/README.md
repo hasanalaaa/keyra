@@ -19,7 +19,11 @@ and threat model: [docs/research/TOKENS.md](../../docs/research/TOKENS.md).
    Choose **AI agent**, and preferably **Only these** with just the accounts
    the agent needs. Press Keyra's button, then copy the token (it is shown
    once).
-3. Configure your client with `KEYRA_URL` and `KEYRA_TOKEN`.
+3. Configure your client with `KEYRA_URL` and `KEYRA_TOKEN`. Supply an origin
+   only. Plain HTTP is limited to local host names and local address ranges.
+   The client rejects redirects and URL credentials. HTTPS requires a certificate
+   trusted by Node. Android pairing fragments are not supported. A local address
+   alone cannot establish a server’s identity.
 
 **Claude Code**
 

@@ -150,7 +150,7 @@ npm --prefix extension run e2e       # Chromium + extension + web/mock/server.mj
 ```
 
 `e2e` builds `dist/chrome-e2e` (and `-ar`): the test address already granted,
-the shadow root open, the UI language pinned. It maps `keyra.test`,
+the shadow root open, the UI language pinned. It maps `keyra-test.home.arpa`,
 `github.com`, `evil.example` and `newsite.example` to local servers, pairs with
 one press, types, generates, saves, updates, checks the anyHost guard, and
 writes the screenshots. `HEADED=1` shows the browser; `SHOTS=0` skips the

@@ -1,0 +1,153 @@
+Keyra | 2026-12-31 | macOS arm64 | local verification extracts | synthetic fixtures only
+Starting point: 49ed5871c11208d4194336e596477e43c70c3538 plus the previous local audit changes.
+No owner vault, USB writes, production signing, release upload or repository publication.
+ESP-IDF v6.0.2-dirty | local submodule changes in controller libs for C2/C3. Unsigned builds.
+devkitc1 1769472 image family, version, config and web OK
+devkitc1-v10 1769472 image family, version, config and web OK
+yd-esp32-s3 1769472 image family, version, config and web OK
+atoms3u 1703936 image family, version, config and web OK
+atoms3-lite 1703936 image family, version, config and web OK
+xiao-esp32s3 1703936 image family, version, config and web OK
+tinys3 1703936 image family, version, config and web OK
+keyra-stick 1703936 image family, version, config and web OK
+lab 1769472 image family, version, config and web OK
+GitHub assets OK: 14/14
+{'tests': 52, 'failures': 0, 'skipped': 0, 'errors': 0}
+
+Base 4788 triangles, XYZ spans (mm) [32.64, 87.634, 10.6]
+Top 8970 triangles, XYZ spans (mm) [32.64, 87.634, 12.5]
+Button 5724 triangles, XYZ spans (mm) [17.0, 18.0, 10.495]
+Mechanism 7402 triangles, XYZ spans (mm) [30.22, 49.0, 5.8]
+Light_Ring 2274 triangles, XYZ spans (mm) [22.8, 24.445, 9.9]
+
+..
+----------------------------------------------------------------------
+Ran 2 tests in 0.105s
+
+OK
+
+Two disposable signatures verified. Original trust did not accept a new signer.
+
+
+ASan / UBSan host tests
+1/66 Test  #1: keyra_api_actions ....................   Passed    0.35 sec
+2/66 Test  #2: keyra_api_sessions ...................   Passed    0.01 sec
+3/66 Test  #3: keyra_api_routes .....................   Passed    0.25 sec
+4/66 Test  #4: keyra_api_trust ......................   Passed    0.01 sec
+5/66 Test  #5: keyra_api_tokens .....................   Passed    0.26 sec
+6/66 Test  #6: keyra_api_host_match .................   Passed    0.01 sec
+7/66 Test  #7: keyra_api_companion ..................   Passed    0.29 sec
+8/66 Test  #8: keyra_api_tags .......................   Passed    0.26 sec
+9/66 Test  #9: keyra_api_records ....................   Passed    0.30 sec
+10/66 Test #10: keyra_api_target .....................   Passed    0.01 sec
+11/66 Test #11: keyra_api_generator ..................   Passed    1.14 sec
+12/66 Test #12: keyra_api_health .....................   Passed    0.01 sec
+13/66 Test #13: keyra_api_activity ...................   Passed    0.02 sec
+14/66 Test #14: keyra_api_version ....................   Passed    0.01 sec
+15/66 Test #15: keyra_api_asset_pack .................   Passed    0.01 sec
+16/66 Test #16: keyra_api_typetext ...................   Passed    0.31 sec
+17/66 Test #17: keyra_api_sequence ...................   Passed    0.29 sec
+18/66 Test #18: keyra_api_seqfields ..................   Passed    0.28 sec
+19/66 Test #19: keyra_api_burn .......................   Passed    0.28 sec
+20/66 Test #20: keyra_api_host_os ....................   Passed    0.01 sec
+21/66 Test #21: keyra_api_entry_fields ...............   Passed    0.25 sec
+22/66 Test #22: keyra_api_tls ........................   Passed    0.25 sec
+23/66 Test #23: keyra_ble_policy .....................   Passed    0.01 sec
+24/66 Test #24: keyra_fido_cbor ......................   Passed    0.01 sec
+25/66 Test #25: keyra_fido_counter ...................   Passed    0.01 sec
+26/66 Test #26: keyra_fido_ctaphid ...................   Passed    0.01 sec
+27/66 Test #27: keyra_fido_ctap ......................   Passed    0.07 sec
+28/66 Test #28: keyra_fido_device ....................   Passed    0.02 sec
+29/66 Test #29: keyra_fido_pin .......................   Passed    0.04 sec
+30/66 Test #30: keyra_fido_backup ....................   Passed    0.69 sec
+31/66 Test #31: keymap ...............................   Passed    0.01 sec
+32/66 Test #32: layouts ..............................   Passed    0.23 sec
+33/66 Test #33: typer ................................   Passed    0.01 sec
+34/66 Test #34: descriptors ..........................   Passed    0.01 sec
+35/66 Test #35: button ...............................   Passed    0.01 sec
+36/66 Test #36: led ..................................   Passed    0.01 sec
+37/66 Test #37: keyra_net_dns ........................   Passed    0.01 sec
+38/66 Test #38: keyra_net_link .......................   Passed    0.01 sec
+39/66 Test #39: keyra_net_addr .......................   Passed    0.01 sec
+40/66 Test #40: keyra_vault_vault ....................   Passed    0.36 sec
+41/66 Test #41: keyra_vault_vault_buckets ............   Passed    1.11 sec
+42/66 Test #42: keyra_vault_backup ...................   Passed    0.43 sec
+43/66 Test #43: keyra_vault_backup_buckets ...........   Passed    0.42 sec
+44/66 Test #44: keyra_vault_backup_stream ............   Passed    2.38 sec
+45/66 Test #45: keyra_vault_backup_stream_buckets ....   Passed    2.10 sec
+46/66 Test #46: keyra_vault_nospace ..................   Passed    0.29 sec
+47/66 Test #47: keyra_vault_nospace_buckets ..........   Passed    0.02 sec
+48/66 Test #48: keyra_vault_totp .....................   Passed    0.59 sec
+49/66 Test #49: keyra_vault_totp_buckets .............   Passed    0.02 sec
+50/66 Test #50: keyra_vault_formats ..................   Passed    0.28 sec
+51/66 Test #51: keyra_vault_formats_buckets ..........   Passed    0.02 sec
+52/66 Test #52: keyra_vault_sequence .................   Passed    0.28 sec
+53/66 Test #53: keyra_vault_sequence_buckets .........   Passed    0.01 sec
+54/66 Test #54: keyra_vault_passkeys .................   Passed    0.35 sec
+55/66 Test #55: keyra_vault_passkeys_buckets .........   Passed    0.02 sec
+56/66 Test #56: keyra_vault_passkey_backup ...........   Passed    0.35 sec
+57/66 Test #57: keyra_vault_passkey_backup_buckets ...   Passed    0.07 sec
+58/66 Test #58: keyra_vault_recovery .................   Passed    0.29 sec
+59/66 Test #59: keyra_vault_recovery_buckets .........   Passed    0.02 sec
+60/66 Test #60: keyra_vault_activity .................   Passed    0.29 sec
+61/66 Test #61: keyra_vault_activity_buckets .........   Passed    0.02 sec
+62/66 Test #62: keyra_vault_nvs_loss .................   Passed    0.29 sec
+63/66 Test #63: keyra_vault_nvs_loss_buckets .........   Passed    0.02 sec
+64/66 Test #64: keyra_vault_migrate ..................   Passed    1.08 sec
+65/66 Test #65: keyra_vault_buckets ..................   Passed   30.42 sec
+66/66 Test #66: keyra_upgrade_from_3ce814a ...........   Passed    0.33 sec
+100% tests passed out of 66
+Total Test time (real) =  47.71 sec
+
+FIDO harness
+27/27 checks passed
+
+Web and MCP
+# tests 6
+# pass 6
+# fail 0
+Tests  185 passed (185)
+initial (*) 115.8 KB (budget 130.0 KB) · total 213.6 KB (budget 400.0 KB)
+
+Web full suite (before additional guard scenarios)
+✓ restore flow passed
+✓ restore passkeys flow passed
+✓ restore flow passed
+✓ restore passkeys flow passed
+✓ 5000 accounts: vault open 872 ms, 17 rows drawn, search 11/8/16/16/16/16 ms
+✓ 5000 accounts: vault open 863 ms, 19 rows drawn, search 15/14/15/16/15/15 ms
+e2e passed in 591 s
+
+Added web guards, file comparison, restore and passkeys, Arabic and English
+✓ storage and setup guards passed
+✓ restore flow passed
+✓ restore passkeys flow passed
+✓ restore flow passed
+✓ restore passkeys flow passed
+e2e passed in 87 s
+
+Extension unit
+Tests  60 passed (60)
+
+Extension E2E after switching the lab address to home.arpa
+✓ pairing has not yet changed the saved destination or token
+✓ no page errors
+all e2e checks passed
+
+Android debug/release and lint
+BUILD SUCCESSFUL in 43s
+
+Android 16 API 36.1 instrumentation
+OK (5 tests)
+Android lint: 0 errors, 2 warnings: CustomX509TrustManager, UseKtx.
+Android test form: system prompt -> automatic confirmation observed once. Delayed prompt -> launcher -> reopen Keyra -> SaveActivity -> cancel -> MainActivity. No hardware approval.
+
+Installer checks
+# tests 7
+# pass 7
+# fail 0
+index.html explicit board choice and acknowledgement verified
+ar/index.html explicit board choice and acknowledgement verified
+index.html explicit board choice and acknowledgement verified
+ar/index.html explicit board choice and acknowledgement verified
+Synthetic metadata only: eight-board provenance CLI and site build passed. Changed boards.json rejected (Release provenance mismatch). No release created.

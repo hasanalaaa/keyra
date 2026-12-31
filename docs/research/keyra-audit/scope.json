@@ -1,0 +1,122 @@
+{
+  "commit": "49ed5871c11208d4194336e596477e43c70c3538",
+  "tree": "c23ea27e5e18bc4eb2e8ca1fd32080bb438ba5f5",
+  "groups": {
+    ".github": {
+      "files": 7,
+      "text": 7,
+      "lines": 370,
+      "bytes": 11952
+    },
+    "root": {
+      "files": 9,
+      "text": 9,
+      "lines": 2763,
+      "bytes": 224307
+    },
+    "android": {
+      "files": 61,
+      "text": 60,
+      "lines": 5556,
+      "bytes": 303272,
+      "binary": 1
+    },
+    "docs": {
+      "files": 44,
+      "text": 39,
+      "lines": 6223,
+      "bytes": 2223771,
+      "binary": 5
+    },
+    "extension": {
+      "files": 86,
+      "text": 30,
+      "lines": 7454,
+      "bytes": 1671669,
+      "binary": 56
+    },
+    "firmware": {
+      "files": 63,
+      "text": 35,
+      "lines": 2390,
+      "bytes": 119882,
+      "binary": 28
+    },
+    "keyra_api": {
+      "files": 109,
+      "text": 104,
+      "lines": 14953,
+      "bytes": 851352,
+      "binary": 5
+    },
+    "keyra_ble": {
+      "files": 13,
+      "text": 13,
+      "lines": 2049,
+      "bytes": 77655
+    },
+    "keyra_fido": {
+      "files": 40,
+      "text": 40,
+      "lines": 6376,
+      "bytes": 241046
+    },
+    "keyra_hid": {
+      "files": 22,
+      "text": 22,
+      "lines": 4853,
+      "bytes": 180062
+    },
+    "keyra_io": {
+      "files": 13,
+      "text": 13,
+      "lines": 967,
+      "bytes": 31524
+    },
+    "keyra_net": {
+      "files": 19,
+      "text": 19,
+      "lines": 1776,
+      "bytes": 62913
+    },
+    "keyra_vault": {
+      "files": 53,
+      "text": 53,
+      "lines": 9634,
+      "bytes": 382055
+    },
+    "enclosure": {
+      "files": 19,
+      "binary": 14,
+      "lines": 877,
+      "bytes": 7571584,
+      "text": 5
+    },
+    "pcb": {
+      "files": 47,
+      "text": 32,
+      "lines": 30488,
+      "bytes": 10180975,
+      "binary": 15
+    },
+    "site": {
+      "files": 7,
+      "text": 7,
+      "lines": 1565,
+      "bytes": 116722
+    },
+    "tools": {
+      "files": 12,
+      "text": 12,
+      "lines": 1547,
+      "bytes": 68386
+    },
+    "web": {
+      "files": 312,
+      "text": 115,
+      "lines": 24685,
+      "bytes": 9009593,
+      "binary": 197
+    }
+  }
+}
