@@ -169,6 +169,16 @@ TEST(five_thousand_entries_authenticate_before_full) {
   CHECK((*dst)->list(after) == Status::Ok && after.size() == 1 && same(after[0], existing));
 }
 
+// Boards without PSRAM have no 200 KB block to give for a file of two accounts.
+TEST(a_small_restore_needs_no_big_block) {
+  auto dst = Rig::ready();
+  const std::string file = oldFile(*dst, 2);
+  BackupImport prepared;
+  largestAlloc = 0;
+  CHECK(prepare(*dst, file, kBackupPass, prepared) == Status::Ok);
+  CHECK(largestAlloc > 0 && largestAlloc < 32 * 1024);
+}
+
 TEST(lock_does_not_wait_for_a_slow_restore) {
   auto dst = Rig::ready();
   const std::string file = oldFile(*dst, 3);

@@ -278,10 +278,10 @@ void onButton(io::Button b, int64_t pressedAt) {
   // pattern is showing); an armed type action stays armed for the next press.
   // A press that waited in the queue through a commit, or was made before the
   // website asked, is not a touch either (the gate checks the latter).
-  if (fido::awaitingTouch()) {
-    if (!machine().pressedBeforeCommitEnd(pressedAt)) fido::press(b == io::Button::Short, pressedAt);
+  // A long press can always lock: fido::press() passes on one it does not keep.
+  if (fido::awaitingTouch() &&
+      (machine().pressedBeforeCommitEnd(pressedAt) || fido::press(b == io::Button::Short, pressedAt)))
     return;
-  }
   const auto press = b == io::Button::Short ? actions::Button::Short : actions::Button::Long;
   apply(machine().onButton(press, vault::unlocked(), pressedAt));
 }

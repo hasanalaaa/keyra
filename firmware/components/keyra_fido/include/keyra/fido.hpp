@@ -16,7 +16,8 @@ bool start();
 // `pressedAt`: when keyra_io recognised the press (esp_timer ms); a press made
 // before the waiting request began answers nothing.
 bool awaitingTouch();
-void press(bool shortPress, int64_t pressedAt);
+// False: a long press that must also reach the rest of Keyra (it locks).
+bool press(bool shortPress, int64_t pressedAt);
 bool ledActive();  // awaitingTouch(), or a host WINK in the last 1.5 s
 
 // Factory reset: drops this Keyra's U2F attestation key and certificate; a new

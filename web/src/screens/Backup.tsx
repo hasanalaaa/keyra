@@ -34,7 +34,8 @@ function BackupPart() {
     const same = await sameExport(latest, file).catch(() => false);
     setResult(same ? 'backupMatch' : 'backupMismatch');
   };
-  const ok = passkeys !== null && result !== 'backupChecking' && Array.from(pass).length >= 12;
+  // Unknown passkeys only hide the text below: a failed settings request must not block a backup.
+  const ok = result !== 'backupChecking' && Array.from(pass).length >= 12;
   // The whole vault leaves Keyra only after a press (SPEC §12.3).
   const gate = usePressGate('backup');
   useEffect(() => {

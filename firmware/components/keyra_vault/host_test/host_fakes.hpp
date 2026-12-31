@@ -102,6 +102,7 @@ struct HeapStats {
 HeapStats heapStats();
 // The storage behind the free functions (host_platform.cpp), for injecting failures.
 MemStorage& hostStorage();
+extern size_t largestAlloc;  // biggest single mem::alloc so far; tests reset it
 void failNextWrite();  // the next write, rename or remove fails once
 
 }  // namespace keyra::vault::test

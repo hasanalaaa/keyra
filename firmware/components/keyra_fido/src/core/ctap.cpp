@@ -71,7 +71,7 @@ std::vector<uint8_t> Authenticator::cbor(const uint8_t* req, size_t n, User& use
     switch (cmd) {
       case kMakeCredential: status = makeCredential(req + 1, n - 1, user, body); break;
       case kGetAssertion:
-        status = getAssertion(req + 1, n - 1, user, now, body);
+        status = getAssertion(req + 1, n - 1, user, body);
         if (!next_.rest.empty()) next_.cid = cid;
         break;
       case kGetNextAssertion: status = getNextAssertion(now, body); break;
@@ -389,7 +389,7 @@ uint8_t Authenticator::assertion(const Found& f, const uint8_t rpIdHash[32], con
   return kOk;
 }
 
-uint8_t Authenticator::getAssertion(const uint8_t* p, size_t n, User& user, int64_t now, std::vector<uint8_t>& out) {
+uint8_t Authenticator::getAssertion(const uint8_t* p, size_t n, User& user, std::vector<uint8_t>& out) {
   Value req;
   if (uint8_t s = parseParams(p, n, req); s != kOk) return s;
   const Value *rpId = req.find(1), *cdh = req.find(2), *allow = req.find(3), *ext = req.find(4),
@@ -426,7 +426,8 @@ uint8_t Authenticator::getAssertion(const uint8_t* p, size_t n, User& user, int6
   if (!residents(res)) return kOther;
 
   std::vector<Found> found;
-  const bool discoverable = allow == nullptr || allowed.empty();
+  // A list naming only credentials of other types matches nothing; it is not "any passkey".
+  const bool discoverable = allow == nullptr || allow->items.empty();
   // credProtect (CTAP 2.1 §12.1): level 3 needs user verification always,
   // level 2 unless the site named the credential. Others are as if absent.
   auto protectedAway = [&](const Found& f) {
@@ -441,6 +442,7 @@ uint8_t Authenticator::getAssertion(const uint8_t* p, size_t n, User& user, int6
           wipe(f.priv.data(), 32);
           continue;
         }
+        wipe(f.priv.data(), 32);  // before the copy; rearm() brings the key back
         found.push_back(std::move(f));
         break;  // with an allow list the first match is used
       }
@@ -458,12 +460,11 @@ uint8_t Authenticator::getAssertion(const uint8_t* p, size_t n, User& user, int6
         wipe(f.priv.data(), 32);
         continue;
       }
+      wipe(f.priv.data(), 32);
       found.push_back(std::move(f));
     }
   }
   keys.clear();
-  // Only which credentials matched is kept; their keys come back in rearm().
-  for (auto& f : found) wipe(f.priv.data(), 32);
   if (found.empty()) return kNoCredentials;
 
   // No UV without UP: a probe's answer carries no flags at all (see assertion()).
@@ -485,7 +486,7 @@ uint8_t Authenticator::getAssertion(const uint8_t* p, size_t n, User& user, int6
     std::memcpy(next_.rpIdHash.data(), rpIdHash, 32);
     std::memcpy(next_.clientDataHash.data(), cdh->str.data(), 32);
     next_.flags = flags;
-    next_.until = now + kNextAssertionMs;
+    next_.until = user.uptimeMs() + kNextAssertionMs;  // after the unlock and the press, not since the request
     next_.hmac = hmac;
   }
   return s;

@@ -283,6 +283,26 @@ void gateRules() {
   g.end();
 }
 
+// Software that asks again after each refusal cannot keep a long press from locking.
+void longPressCanAlwaysLock() {
+  TouchGate g;
+  g.begin(TouchGate::Phase::Presence, 1000);
+  CHECK(g.press(false, 1500, 1500));  // the first refuses, and only that
+  CHECK(g.answer() == TouchGate::Answer::Denied);
+  g.end();
+  g.begin(TouchGate::Phase::Presence, 2000);
+  CHECK(!g.press(false, 3000, 3000));  // the next refuses and goes on to lock
+  CHECK(g.answer() == TouchGate::Answer::Denied);
+  g.end();
+  const int64_t later = 3000 + TouchGate::kRefusedAgainMs + 1;
+  g.begin(TouchGate::Phase::Presence, later);
+  CHECK(!g.press(false, later - 1, later));  // held before the request: meant to lock, refuses nothing
+  CHECK(g.answer() == TouchGate::Answer::None);
+  CHECK(g.press(true, later - 1, later));    // a short one like that does nothing at all
+  CHECK(g.press(false, later, later));       // long after the last refusal: just a refusal again
+  g.end();
+}
+
 // A press made before the request began (it waited in the actions task's
 // queue) is not a touch for it: only a press made after the prompt counts.
 void queuedPressBeforeRequest() {
@@ -335,6 +355,7 @@ int main() {
   unlockWaitThenPress();
   u2fLatchThroughDevice();
   gateRules();
+  longPressCanAlwaysLock();
   queuedPressBeforeRequest();
   return KEYRA_TEST_RESULT();
 }

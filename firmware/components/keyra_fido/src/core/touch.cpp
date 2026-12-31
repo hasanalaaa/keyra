@@ -59,18 +59,25 @@ bool TouchGate::awaiting() {
   return phase_ != Phase::Idle && answer_ == Answer::None;
 }
 
-void TouchGate::press(bool shortPress, int64_t pressedAt, int64_t now) {
+bool TouchGate::press(bool shortPress, int64_t pressedAt, int64_t now) {
   std::lock_guard<std::mutex> g(mu_);
-  if (phase_ == Phase::Idle || answer_ != Answer::None) return;
-  if (pressedAt < startedAt_) return;  // made before this request: queued, not a touch for it
+  if (phase_ == Phase::Idle || answer_ != Answer::None) return true;  // the prompt just ended: meant for it
+  // Made before this request: queued, not a touch for it. A long one was meant to lock.
+  if (pressedAt < startedAt_) return shortPress;
+  bool taken = true;
   if (!shortPress) {
+    // Software that asks again after every refusal must not keep the button from locking.
+    taken = !(refused_ && now - refusedAt_ <= kRefusedAgainMs);
+    refused_ = true;
+    refusedAt_ = now;
     answer_ = Answer::Denied;
   } else if (phase_ == Phase::Presence) {
     answer_ = Answer::Approved;
   } else {
-    return;  // waiting for an unlock: a short press cannot stand in for it
+    return true;  // waiting for an unlock: a short press cannot stand in for it
   }
   answeredAt_ = now;
+  return taken;
 }
 
 }  // namespace keyra::fido
