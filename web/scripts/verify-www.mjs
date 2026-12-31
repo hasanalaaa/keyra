@@ -4,15 +4,17 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, inflateRawSync } from 'node:zlib';
 
 const DIR = 'firmware/components/keyra_api/www';
 
-// The whole gzip member and nothing after it: a browser and Node may treat trailing bytes differently.
+// One plain gzip member as gzipSync writes it (10-byte header without optional fields, 8-byte trailer) and
+// nothing after it. Node joins several members into one result; a browser may stop after the first.
 function gunzip(name, bytes) {
-  const { buffer, engine } = gunzipSync(bytes, { info: true });
-  if (engine.bytesWritten !== bytes.length) throw new Error(`${name}: data after the gzip stream`);
-  return buffer;
+  const data = gunzipSync(bytes); // checks the header, CRC and length
+  const { engine } = inflateRawSync(bytes.subarray(10), { info: true });
+  if (bytes[3] !== 0 || 10 + engine.bytesWritten + 8 !== bytes.length) throw new Error(`${name}: not a single plain gzip stream`);
+  return data;
 }
 
 // Every entry in pack order, with all the fields asset_pack.cpp reads. The firmware serves the first entry

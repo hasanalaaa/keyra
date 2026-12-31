@@ -43,7 +43,9 @@ describe('embedded asset check', () => {
     // zlib itself refuses other bytes there, but skips zero padding.
     const trailing = (tail: Buffer) => () => unpack(pack(entry('/assets/a.js', Buffer.concat([gzipSync('good'), tail]))));
     expect(trailing(Buffer.from('tail'))).toThrow();
-    expect(trailing(Buffer.alloc(8))).toThrow(/after the gzip/);
-    expect(diff(pack(entry('/assets/a.js', Buffer.concat([gzipSync('good'), gzipSync('more')]))))).toHaveLength(1);
+    expect(trailing(Buffer.alloc(8))).toThrow(/single plain gzip/);
+    // Several members: Node reads them all, a browser may stop after "go".
+    expect(() => unpack(pack(entry('/assets/a.js', Buffer.concat([gzipSync('go'), gzipSync('od')]))))).toThrow(/single plain gzip/);
+    expect(trailing(gzipSync(''))).toThrow(/single plain gzip/);
   });
 });
