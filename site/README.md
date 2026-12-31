@@ -29,7 +29,7 @@ python3 -m http.server -d site/dist 8000   # any static server; open http://loca
 
 - **Boards** come from [firmware/boards/boards.json](../firmware/boards/boards.json). A board is installable when
   the release has its app: `keyra-firmware.bin` for the default board, `keyra-firmware-<id>.bin` for the others.
-  The rest stay listed as "Not in this release yet".
+  A board in `boards.json` with no firmware in the release makes the build fail (it is not silently dropped); a preview build with no release shows every board as "No firmware in this preview build".
 - **Firmware** goes to `dist/firmware/<tag>/`, checked against the release's `SHA256SUMS`; the offsets come from
   its `flash-offsets.txt`. The builder rejects missing or ambiguous checksums, unexpected offsets and
   empty or oversized images. Checksums detect packaging errors. They do not authenticate the publisher.

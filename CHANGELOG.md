@@ -6,6 +6,32 @@ All notable changes to Keyra are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- **A factory reset armed from the network while Keyra is locked ends when you
+  unlock**, and such a reset can only wipe a still-locked vault. Before, it
+  could wait through your unlock and be approved by your next button press.
+- **A failed flash read while listing a directory is now an error, not an empty
+  directory.** The one-time move of the vault to the upper half of a 16 MB chip
+  could otherwise copy part of a vault and then erase the original.
+- **Restore no longer reserves memory for a full vault up front**, which the
+  boards without PSRAM (AtomS3U, AtomS3 Lite, Keyra Stick, N8/N16 DevKits) do
+  not have; a restore on them aborted and rebooted whatever the file held.
+- **Locking no longer waits for a slow `POST /api/restore` upload** (up to
+  minutes on a trickled body), during which a long press could not lock.
+- **The recovery key no longer carries a KDF cost that was lowered on flash.**
+- **The signature counter survives a lost NVS partition** even before the first
+  1024 signatures; a passkey that cannot be read is treated as present, not
+  absent; and a registration that fails after the write keeps the old passkey.
+- **The per-tag rate limit now holds for all 16 tags** (it stopped counting at
+  10), and routes that need no session cap their body at 8 KiB.
+- **An AP address handed to Keyra by a home router no longer makes home clients
+  look like clients of Keyra's own Wi-Fi** (would have skipped a trusted-browser
+  press in a rare misconfiguration).
+- **The browser extension refuses a click while the page covers its menu** with
+  a see-through overlay from inside a shadow root, including when the page keeps
+  its main thread busy to hide that it is covered.
+
 ## [0.4.7] - 2026-11-22
 
 Highlights:

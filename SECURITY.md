@@ -120,8 +120,10 @@ off needs a button press, because it changes who can reach the device.
 - **Denial of service from the home network.** While Keyra is locked, any
   device there can request a factory reset (it must work for a forgotten
   passphrase), which waits for a button press that you can refuse with a long
-  press. While it is unlocked, only a signed-in browser can (SPEC §5), so a
-  stranger cannot arm a wipe right after your own press.
+  press. Unlocking withdraws any such request, and a reset armed while locked
+  can only wipe a still-locked Keyra, so your own unlock and the press that
+  follows it can never be what approves a stranger's wipe. While Keyra is
+  unlocked, only a signed-in browser can arm a reset at all (SPEC §5).
 
 ### Forgotten passphrase and the recovery key
 
@@ -503,10 +505,13 @@ so you can decide for yourself.
   the device (phone, cloud, mail) can be attacked offline on GPUs. Use a long,
   unique backup passphrase (the minimum is 12 characters; four or more random
   words are better) and keep the file where you keep other secrets.
-- **`/api/state` answers anyone who can reach Keyra.** It shows the home
-  Wi-Fi name, Keyra's IP and signal strength, and the name of the operation
-  waiting for the button (for example `token_create` or `factory_reset`), but
-  never an account title or a secret.
+- **`/api/state` answers anyone who can reach Keyra**, but a client with no
+  session, reaching Keyra over the home network, sees only whether it is set up,
+  locked and busy, and the name of a button operation that belongs to nobody
+  (setup, factory reset, trusting a browser). The home Wi-Fi name, Keyra's IP
+  and MAC, the signal strength and the name of any other waiting operation
+  (for example `token_create`) go only to a signed-in session, or to a client
+  on Keyra's own Wi-Fi. No account title or secret is ever shown.
 - **Sealed records have no rollback protection.** `tokens.bin`, `tags.bin`
   and the counter records are bound to their path, not to a version. Someone
   who can write the flash can put back an older copy: a revoked token works
@@ -531,8 +536,9 @@ so you can decide for yourself.
   on an encrypted volume that is mounted only to sign a release, with at least
   two encrypted copies on separate offline media (for example two USB drives in
   different places) and the passphrase stored apart from them; the key is never
-  copied to a CI runner or a cloud service. A leaked key would be announced in
-  a security advisory.
+  copied to a CI runner or a cloud service. This is the standard the maintainer
+  follows; how a given machine stores the key is an operational matter outside
+  this repository. A leaked key would be announced in a security advisory.
 - **Denial of service** stays out of scope: one HTTP server task serves every
   client, so a flood from the network slows Keyra down. Unknown tokens and tags
   are now refused before any flash read or decryption (SPEC §17, §18), which
