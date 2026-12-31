@@ -67,7 +67,7 @@ jobs:
       - run: npm --prefix web run build
       - name: Verify embedded assets and installer checks
         run: |
-          git diff --exit-code -- firmware/components/keyra_api/www
+          node web/scripts/verify-www.mjs
           node --test site/release.test.mjs
           python3 tools/check_enclosure.py
           node site/build.mjs --out "$RUNNER_TEMP/keyra-preview"
