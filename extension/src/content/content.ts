@@ -125,6 +125,9 @@ const ours = (n: unknown) => !!host && n === host;
 const CLICK_DELAY_MS = 500;
 /** And until the browser has reported it uncovered for this long. */
 const CLEAR_MS = 250;
+/** A report older than this proves nothing: a page can cover the layer, then keep its thread too busy for the next one. */
+const STALE_MS = 250;
+const LOOK_EVERY_MS = 100;
 const shownAt = new WeakMap<Element, { at: number; timer: number }>();
 
 /**
@@ -134,19 +137,38 @@ const shownAt = new WeakMap<Element, { at: number; timer: number }>();
  * occlusion tracking (Chromium's IntersectionObserver v2) sees it. Firefox has none: see extension/README.md.
  */
 const clearAt = new WeakMap<Element, number>();
+/** When the browser last measured it as visible (its own time, not when the report was delivered). */
+const seenAt = new WeakMap<Element, number>();
 const sight =
   'isVisible' in IntersectionObserverEntry.prototype
     ? new IntersectionObserver(
         (list) => {
           for (const e of list as (IntersectionObserverEntry & { isVisible: boolean })[]) {
             if (!e.isVisible) clearAt.delete(e.target);
-            else if (!clearAt.has(e.target)) clearAt.set(e.target, performance.now());
+            else {
+              if (!clearAt.has(e.target)) clearAt.set(e.target, e.time);
+              seenAt.set(e.target, e.time);
+            }
             settle(e.target as HTMLElement);
           }
         },
         { trackVisibility: true, delay: 100 } as IntersectionObserverInit,
       )
     : null;
+
+/** Reports come only on a change; asking again every moment keeps them current while a box is open. */
+let looking = 0;
+function look(): void {
+  const open = [menuEl, cardEl].filter((b): b is HTMLElement => !!b?.isConnected);
+  if (!open.length) {
+    clearInterval(looking);
+    looking = 0;
+  }
+  for (const b of open) {
+    sight!.unobserve(b);
+    sight!.observe(b);
+  }
+}
 
 /** Milliseconds until `box` takes clicks: 0 = now, Infinity = not while it is covered. */
 function readyIn(box: Element): number {
@@ -172,7 +194,10 @@ function settle(box: HTMLElement): void {
 function fresh(box: HTMLElement): void {
   clearTimeout(shownAt.get(box)?.timer);
   shownAt.set(box, { at: performance.now(), timer: 0 });
-  if (box !== keyBtn) sight?.observe(box);
+  if (sight && box !== keyBtn) {
+    sight.observe(box);
+    looking ||= window.setInterval(look, LOOK_EVERY_MS);
+  }
   settle(box);
 }
 
@@ -219,6 +244,7 @@ function usable(box: Element | null): boolean {
     topLayerChanged();
     return false;
   }
+  if (sight && box !== keyBtn && performance.now() - (seenAt.get(box) ?? -Infinity) > STALE_MS) return false;
   return readyIn(box) === 0;
 }
 
