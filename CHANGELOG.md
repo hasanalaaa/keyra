@@ -8,29 +8,29 @@ All notable changes to Keyra are documented here. The format follows
 
 ### Security
 
-- **A factory reset armed from the network while Keyra is locked ends when you
-  unlock**, and such a reset can only wipe a still-locked vault. Before, it
-  could wait through your unlock and be approved by your next button press.
-- **A failed flash read while listing a directory is now an error, not an empty
-  directory.** The one-time move of the vault to the upper half of a 16 MB chip
-  could otherwise copy part of a vault and then erase the original.
-- **Restore no longer reserves memory for a full vault up front**, which the
-  boards without PSRAM (AtomS3U, AtomS3 Lite, Keyra Stick, N8/N16 DevKits) do
-  not have; a restore on them aborted and rebooted whatever the file held.
-- **Locking no longer waits for a slow `POST /api/restore` upload** (up to
-  minutes on a trickled body), during which a long press could not lock.
-- **The recovery key no longer carries a KDF cost that was lowered on flash.**
-- **The signature counter survives a lost NVS partition** even before the first
-  1024 signatures; a passkey that cannot be read is treated as present, not
-  absent; and a registration that fails after the write keeps the old passkey.
-- **The per-tag rate limit now holds for all 16 tags** (it stopped counting at
-  10), and routes that need no session cap their body at 8 KiB.
-- **An AP address handed to Keyra by a home router no longer makes home clients
-  look like clients of Keyra's own Wi-Fi** (would have skipped a trusted-browser
-  press in a rare misconfiguration).
-- **The browser extension refuses a click while the page covers its menu** with
-  a see-through overlay from inside a shadow root, including when the page keeps
-  its main thread busy to hide that it is covered.
+- **A factory reset armed from the network while Keyra is locked ends when you unlock**, and it can only wipe a
+  vault that is still locked. Before, your next button press could have approved it.
+- **A failed flash read while listing files is an error, not the end of the list.** The one-time move of the
+  vault on 16 MB boards could otherwise copy part of it and erase the rest.
+- **Restore asks for memory as it needs it**, not for the largest possible vault at once, which boards without
+  PSRAM do not have.
+- **Locking no longer waits for a slow restore upload or backup download.**
+- **A long press can always lock.** Software that repeats a passkey request after each refusal kept the button
+  busy; the second long press within 30 seconds now also locks.
+- **Recovery with the printed key** no longer keeps a passphrase cost that was lowered on the flash chip.
+- **Passkeys:** the signature counter survives a lost settings partition before the first 1024 signatures; an
+  unreadable PIN record no longer counts as "no PIN"; a failed registration keeps the old passkey; a request
+  naming only unknown credential types matches nothing.
+- **Tags:** the rate limit holds for all 16 (it stopped working at 10).
+- **Network:** routes that need no session take at most 8 KB, and a home router that gives Keyra the address
+  192.168.4.1 no longer makes home clients look like clients of Keyra's own Wi-Fi.
+- **Browser extension:** in Chrome and Edge, a page can no longer cover Keyra's menu and lead your click to a
+  login you do not see.
+
+### Fixed
+
+- The backup button no longer stays disabled when the settings request fails.
+- Signing in with several passkeys on one site works after a slow unlock and press.
 
 ## [0.4.7] - 2026-11-22
 

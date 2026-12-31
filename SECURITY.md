@@ -148,8 +148,15 @@ differs is whether you made a **recovery key** beforehand.
 - **The recovery key is as powerful as the passphrase.** Anyone who has the key
   and the device can open the vault, so keep the printed kit (or the split
   shares the app can make in the browser) somewhere safe, never in a photo or
-  online. Removing the key makes printed kits useless. A flash dump alone does
-  not weaken anything: 160 random bits cannot be guessed.
+  online. A flash dump alone does not weaken anything: 160 random bits cannot
+  be guessed.
+- **Removing the recovery key or changing the passphrase works on Keyra, not
+  against a copy of its flash.** Keyra stops accepting the old one at once, but
+  the vault's data key stays the same and its old wrapped copy can remain in
+  unused flash blocks. Someone with the old passphrase or a printed kit *and* a
+  flash dump can still open the vault, including accounts saved later. If an old
+  secret leaked, make a backup, factory reset (it erases every block) and
+  restore.
 
 ## Cryptographic design
 
@@ -330,7 +337,8 @@ exact key formats and the list of what is implemented are in
 - **Locked means no signatures.** While locked, requests wait up to 30 s for you
   to unlock from the phone, then fail.
 - **Presence.** A short press while the light double-blinks white approves one
-  request; a long press refuses it. Nothing is signed by a credential without
+  request; a long press refuses it, and a second one within 30 s also locks
+  Keyra, so software that keeps asking cannot stop you from locking. Nothing is signed by a credential without
   that press: a browser's silent `up: false` probe learns only whether the
   credential is there (its answer is signed by a throwaway key), `hmac-secret`
   is refused without presence, and U2F "don't enforce presence" still waits
@@ -532,17 +540,20 @@ so you can decide for yourself.
   update signed with the key its running firmware was signed with. Whoever
   holds it can make firmware every Keyra installs (still only after a press on
   each device); losing it means updates by USB only. Key rotation is not
-  implemented. The maintainer keeps the key off the repository and offline:
-  on an encrypted volume that is mounted only to sign a release, with at least
-  two encrypted copies on separate offline media (for example two USB drives in
-  different places) and the passphrase stored apart from them; the key is never
-  copied to a CI runner or a cloud service. This is the standard the maintainer
-  follows; how a given machine stores the key is an operational matter outside
-  this repository. A leaked key would be announced in a security advisory.
+  implemented. The key is not in the repository and CI never sees it; releases
+  are signed on the maintainer's own computer. It should live on an encrypted
+  volume that is mounted only to sign a release, with two encrypted copies on
+  separate offline media and the passphrase stored apart from them. Nothing in
+  this project enforces or proves that, so your trust in updates is also trust
+  in that computer. A leaked key would be announced in a security advisory.
 - **Denial of service** stays out of scope: one HTTP server task serves every
   client, so a flood from the network slows Keyra down. Unknown tokens and tags
   are now refused before any flash read or decryption (SPEC §17, §18), which
-  removes the cheapest such flood.
+  removes the cheapest such flood. Two cheaper nuisances remain: wrong
+  passphrases from any device on the network count towards the same delay as
+  yours (up to 15 minutes, also for the recovery key), and a home network that
+  uses 192.168.4.x clashes with Keyra's own Wi-Fi address, which can stop its
+  clock sync and updates.
 
 ## Optional hardening (not enabled by default)
 

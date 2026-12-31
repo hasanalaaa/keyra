@@ -15,7 +15,8 @@ including legacy U2F/CTAP1 sites).
 2. The website asks for a security key / passkey.
 3. Keyra's LED shows the **FIDO pattern** (white double-blink) and the browser
    says "touch your security key".
-4. Press Keyra's button within 30 s. A long press refuses the request.
+4. Press Keyra's button within 30 s. A long press refuses the request; another
+   long press within 30 s also locks Keyra.
 
 If Keyra is locked when a request arrives, it waits up to 30 s for you to
 unlock it on the phone (the LED shows the FIDO pattern), then continues. After

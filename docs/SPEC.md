@@ -213,8 +213,10 @@ Conventions
   the last button press or unlock (`sessions.hpp` `kMaxUnattendedMs`), logged
   as an idle lock. Requests cannot prove a person; a press or the passphrase can.
 - Max 4 concurrent sessions; `lock` (or auto-lock) ends all.
-- Request bodies > 64 KiB → 413 `too_large` (import uses batches). Exception:
-  `/api/restore` accepts up to 2 MiB when PSRAM is present (128 KiB without).
+- Request bodies > 64 KiB → 413 `too_large` (import uses batches); > 8 KiB on
+  routes that need no session (setup, unlock, tag taps, presence cancel).
+  Exception: `/api/restore` accepts up to 8 MiB. Without PSRAM a large file can
+  still run out of memory.
 - Other error codes: 405 `method_not_allowed`; 409 `busy` (setup/factory reset
   while another item awaits the button); 409 `superseded` (a cancel by
   `requestId` for a request a newer one had replaced, §12.6a); 503 `busy`
@@ -243,7 +245,7 @@ Conventions
 | POST `/api/passphrase` | session | `{current, next}` → 204 / 401 `{error:"wrong", retryAfterMs}` / 429 `rate_limited` |
 | POST `/api/backup` | session | `{passphrase}` (≥12 chars) → 200 `application/json` attachment `keyra-backup-YYYYMMDD.json` (format v3; carries the passkeys when the `passkeysInBackup` setting is on, §11) |
 | POST `/api/restore` | session | `{passphrase, backup:<object>, mode:"merge"\|"replace"}` → 202 `{awaiting:"button", op:"restore", …}`: both modes are committed by the press (a merge can overwrite accounts and add passkey keys and records); 409 `passkeys_full` when the passkeys would not fit (§11), 401 `wrong` / 400 `invalid` at once, before the press. A merge no longer answers 200 `{added, updated, passkeys}` (it did before the October 2026 review); the activity log keeps the count |
-| POST `/api/factory-reset` | none while the vault is locked (must work when the passphrase is forgotten); session + CSRF while it is unlocked (401 `session_required` otherwise) | → 202 `{awaiting:"button"}`; on button press: wipe vault + settings, restart into setup |
+| POST `/api/factory-reset` | none while the vault is locked (must work when the passphrase is forgotten); session + CSRF while it is unlocked (401 `session_required` otherwise) | → 202 `{awaiting:"button"}`; on button press: wipe vault + settings, restart into setup. One armed without a session is withdrawn (`cancelled`) by the next right passphrase or recovery key, and never wipes an unlocked vault |
 
 `Pending` = `{kind:"type", id, title, what, submit, expiresIn, target, preview?, part?, parts?}` (expires after
 **60 s**; `preview`/`part`/`parts` for sequences, §10.4). `Result` = `{ok:bool, code:"typed"|"cancelled"|"expired"|"no_usb"|"no_host"|"host_changed"|"unsupported_char"|"entry_changed"|"failed", at:ms_ago, title?, what?}`
@@ -304,6 +306,7 @@ Restore (`/api/restore`):
 Button semantics (owned by `keyra_api/actions`):
 - Short press: if a presence op is awaiting → approve it; else if a type action is pending → run it (one-shot); else no-op (LED blink).
 - Long press: cancel presence op / pending action; if nothing pending and unlocked → lock.
+  While a FIDO request waits the first one only refuses it; another within 30 s does the above too.
 
 Captive / connectivity (owned by `keyra_net` + static handler): answer OS probes as **online** so phones connect normally and no sheet appears:
 `/hotspot-detect.html`, `/library/test/success.html` → Apple "Success" HTML; `/generate_204`, `/gen_204` → 204; `/connecttest.txt` → `Microsoft Connect Test`; `/ncsi.txt` → `Microsoft NCSI`; `/success.txt` → `success`. Requests whose `Host` is not the device (IP or `keyra.local`) get a tiny 302 to `http://keyra.local/`. DNS answers every A query with 192.168.4.1 (AAAA → empty).
