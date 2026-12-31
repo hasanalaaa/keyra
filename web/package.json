@@ -19,14 +19,14 @@
     "shamir-secret-sharing": "0.0.4"
   },
   "devDependencies": {
-    "@prefresh/vite": "^2.4.12",
+    "@prefresh/vite": "^4.0.2",
     "@resvg/resvg-js": "^2.6.2",
     "@types/pngjs": "^6.0.5",
     "@types/qrcode": "^1.5.6",
-    "playwright": "^1.63.0",
+    "playwright": "^1.66.1",
     "pngjs": "^7.0.0",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "vite": "^8.3.2",
-    "vitest": "^5.0.3"
+    "vitest": "^5.1.2"
   }
 }
