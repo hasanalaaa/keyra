@@ -24,6 +24,11 @@ uint32_t fromV4Mapped(const uint8_t addr[16]);
 // which is the side with more checks.
 Via classify(uint32_t localIp);
 
+// Whether 192.168.4.1 is only the AP's address now. With the AP off (apMode
+// fallback) a home router could hand Keyra that very address, and home clients
+// would look like clients of Keyra's own Wi-Fi.
+bool apOwnsAddress(bool apOn, uint32_t homeIp);
+
 // The captive DNS answers only clients on the AP subnet.
 bool inApSubnet(uint32_t ip);
 

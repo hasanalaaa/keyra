@@ -8,6 +8,7 @@
 namespace keyra::api::http {
 
 constexpr size_t kMaxBody = 64 * 1024;
+constexpr size_t kMaxOpenBody = 8 * 1024;  // routes that need no session (unlock, setup, tags)
 // The streaming reader keeps only one entry JSON object and at most 1000
 // validated entries; 8 MiB admits a typical 5000-entry v3 file for safe Full.
 constexpr size_t kMaxRestoreBody = 8 * 1024 * 1024;

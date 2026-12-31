@@ -346,7 +346,8 @@ bool Vault::fidoPinSet() {
   std::lock_guard<std::mutex> g(m_);
   if (!ready_ || !initialized_) return false;
   std::vector<uint8_t> file;
-  return fs_->read(kPinPath, file) == Storage::Read::Ok;
+  // A read error counts as set: "no PIN" would let the next setPIN replace it.
+  return fs_->read(kPinPath, file) != Storage::Read::NotFound;
 }
 
 Status Vault::fidoPinRead(std::vector<uint8_t>& out) {

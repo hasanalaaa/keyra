@@ -1,4 +1,6 @@
 // Vault meta wrap list (SPEC §12.1) and the recovery key (SPEC §12.2).
+#include <algorithm>
+
 #include "check.hpp"
 #include "rig.hpp"
 
@@ -76,6 +78,23 @@ TEST(recovery_round_trip_and_wrap_list) {
   CHECK((*r)->checkRecovery(key, nullptr) == Status::Ok);
   CHECK(!(*r)->unlocked());
   CHECK((*r)->recover(key, kPass, nullptr) == Status::Ok);
+}
+
+// Somebody with the flash chip lowers the stored cost, the passphrase stops
+// working, and the owner turns to the recovery key.
+TEST(recover_does_not_keep_a_lowered_kdf_cost) {
+  auto r = Rig::ready();
+  RecoveryKey key;
+  CHECK((*r)->createRecovery(1, key) == Status::Ok);
+  const std::vector<uint8_t> cost{uint8_t(kTestIterations), uint8_t(kTestIterations >> 8), uint8_t(kTestIterations >> 16),
+                                  uint8_t(kTestIterations >> 24)};
+  const auto at = std::search(meta(*r).begin(), meta(*r).end(), cost.begin(), cost.end());
+  CHECK(at != meta(*r).end());
+  at[0] = 1, at[1] = at[2] = at[3] = 0;
+  r->reboot();
+  CHECK((*r)->init() == Status::Ok);
+  CHECK((*r)->recover(key, kNext, nullptr) == Status::Ok);
+  CHECK(std::search(meta(*r).begin(), meta(*r).end(), cost.begin(), cost.end()) != meta(*r).end());
 }
 
 TEST(recovery_regenerate_and_revoke) {

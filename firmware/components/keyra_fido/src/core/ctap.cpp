@@ -274,23 +274,6 @@ uint8_t Authenticator::makeCredential(const uint8_t* p, size_t n, User& user, st
     return kOther;
   }
 
-  if (rk) {
-    cred::Resident r;
-    r.rpId = rpId->text();
-    std::memcpy(r.rpIdHash, rpIdHash, 32);
-    r.userId = uid->str;
-    r.userName = userName;
-    r.displayName = displayName;
-    r.created = user.unixTime();
-    r.credId.assign(credId, credId + sizeof credId);
-    uint32_t id = same ? same->recordId : 0;
-    const Store::Result sr = store_.put(id, cred::encode(r));
-    if (sr != Store::Result::Ok) {
-      wipe(priv, sizeof priv);
-      return sr == Store::Result::Full ? kKeyStoreFull : kOther;
-    }
-  }
-
   uint32_t counter = 0;
   if (!counter_.next(counter)) {
     wipe(priv, sizeof priv);
@@ -318,6 +301,22 @@ uint8_t Authenticator::makeCredential(const uint8_t* p, size_t n, User& user, st
   ok = sign(priv, authData, cdh->str.data(), der);
   wipe(priv, sizeof priv);
   if (!ok) return kOther;
+
+  // Last: this may replace the account's passkey, and the old one must keep
+  // working unless the site really gets the new one.
+  if (rk) {
+    cred::Resident r;
+    r.rpId = rpId->text();
+    std::memcpy(r.rpIdHash, rpIdHash, 32);
+    r.userId = uid->str;
+    r.userName = userName;
+    r.displayName = displayName;
+    r.created = user.unixTime();
+    r.credId.assign(credId, credId + sizeof credId);
+    uint32_t id = same ? same->recordId : 0;
+    const Store::Result sr = store_.put(id, cred::encode(r));
+    if (sr != Store::Result::Ok) return sr == Store::Result::Full ? kKeyStoreFull : kOther;
+  }
 
   cbor::Writer w;
   w.map(3);

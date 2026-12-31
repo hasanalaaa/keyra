@@ -344,6 +344,23 @@ void noSignatureAfterLock() {
   }
 }
 
+// Registering again on the same site replaces the passkey, but only once the
+// site can really get the new one.
+void failedRegistrationKeepsTheOldPasskey() {
+  Rig r;
+  MakeOpts o;
+  o.rk = true;
+  AuthData old;
+  CHECK(make(r, cdh(1), o, old));
+  r.counter.fail = true;
+  Value v;
+  CHECK(r.call(ctap::kMakeCredential, makeReq(cdh(2), o), v) == ctap::kOther);
+  r.counter.fail = false;
+  CHECK(r.call(ctap::kGetAssertion, getReq("example.com", cdh(3), {old.credId}), v) == ctap::kOk);
+  CHECK(verifyEs256(old.pub, cat(v.find(2)->str, cdh(3)), v.find(3)->str));
+  CHECK(r.store.recs.size() == 1);
+}
+
 void storeFull() {
   Rig r;
   MakeOpts o;
@@ -647,6 +664,7 @@ int main() {
   excludeList();
   residentCredentials();
   noSignatureAfterLock();
+  failedRegistrationKeepsTheOldPasskey();
   storeFull();
   presenceOutcomes();
   malformedRequests();

@@ -47,6 +47,7 @@ bool percentDecode(const char* p, size_t n, std::string& out) {
 }
 
 void scrub(std::string& s) {
+  s.resize(s.capacity());  // a longer value it held before is still in there
   if (!s.empty()) mem::zeroize(&s[0], s.size());
   s.clear();
 }

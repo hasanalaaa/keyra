@@ -66,6 +66,10 @@ class PlainReader {
       full_ = true;
       wipe(e);
     } else {
+      // Grown as needed: room for maxEntries at once is over 200 KB, which a
+      // board without PSRAM does not have, whatever the file holds.
+      if (entries_.size() == entries_.capacity())
+        entries_.reserve(std::min(maxEntries_, std::max<size_t>(16, entries_.capacity() * 2)));
       entries_.push_back(std::move(e));
     }
     return true;
@@ -247,7 +251,6 @@ Status readStream(Crypto& crypto, const std::string& passphrase, const Source& s
         if (derived) op = crypto.gcmStream(key, env.iv, false);
         mem::zeroize(key, sizeof key);
         if (!derived || !op) return Status::StorageError;
-        pending.entries.reserve(maxEntries);  // no reallocation of secret strings
         plain = std::make_unique<PlainReader>(env.version, maxEntries, pending.entries, pending.passkeys);
         prefix.clear();
         state = State::Data;

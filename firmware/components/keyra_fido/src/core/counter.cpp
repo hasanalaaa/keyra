@@ -4,7 +4,9 @@ namespace keyra::fido {
 
 uint32_t lastIssued(uint32_t nvs, uint32_t reserved) {
   if (reserved == 0) return nvs;  // no reservation yet: NVS is all there is
-  return int64_t(nvs) > int64_t(reserved) - int64_t(kCounterBlock) ? nvs : reserved;
+  // 0 with a reservation is an erased NVS too: before the first signature the
+  // block's lower end is 0, so the comparison alone would trust it.
+  return nvs != 0 && int64_t(nvs) > int64_t(reserved) - int64_t(kCounterBlock) ? nvs : reserved;
 }
 
 bool ReservedCounter::read(uint32_t& nvs, uint32_t& reserved) {

@@ -1,3 +1,5 @@
+#include <chrono>
+#include <thread>
 #include <algorithm>
 #include <array>
 #include <string>
@@ -165,6 +167,46 @@ TEST(five_thousand_entries_authenticate_before_full) {
   CHECK(prepare(*dst, file, kBackupPass, prepared, 4096) == Status::Full);
   std::vector<Entry> after;
   CHECK((*dst)->list(after) == Status::Ok && after.size() == 1 && same(after[0], existing));
+}
+
+TEST(lock_does_not_wait_for_a_slow_restore) {
+  auto dst = Rig::ready();
+  const std::string file = oldFile(*dst, 3);
+  size_t pos = 0;
+  BackupImport prepared;
+  // A lock while the file is still arriving: on the same thread it would hang if the mutex were held.
+  const Status s = (*dst)->prepareBackupStream(kBackupPass, [&](char* out, size_t cap, size_t& got) {
+    if (pos == 0) (*dst)->lock();
+    got = std::min({size_t{64}, cap, file.size() - pos});
+    if (got) std::copy_n(file.data() + pos, got, out);
+    pos += got;
+    return true;
+  }, prepared);
+  CHECK(s == Status::Ok && !(*dst)->unlocked());
+  size_t added = 0, updated = 0;
+  CHECK((*dst)->checkPreparedBackup(prepared, false) == Status::Locked);
+  CHECK((*dst)->commitPreparedBackup(prepared, false, &added, &updated, nullptr) == Status::Locked);
+}
+
+TEST(lock_stops_a_backup_being_sent) {
+  auto src = Rig::ready();
+  for (int i = 0; i < 40; ++i) {
+    Entry e = sample("n" + std::to_string(i));
+    e.notes = std::string(2000, 'x');
+    CHECK((*src)->put(e) == Status::Ok);
+  }
+  std::thread locker;
+  size_t chunks = 0;
+  const Status s = (*src)->exportBackupStream(kBackupPass, [&](const char*, size_t) {
+    if (++chunks == 2) {
+      locker = std::thread([&] { (*src)->lock(); });
+      std::this_thread::sleep_for(std::chrono::milliseconds(200));  // it is waiting by now
+    }
+    return true;
+  });
+  locker.join();
+  CHECK(s != Status::Ok && chunks < 10);
+  CHECK(!(*src)->unlocked());
 }
 
 TEST(truncated_file_never_changes_vault) {

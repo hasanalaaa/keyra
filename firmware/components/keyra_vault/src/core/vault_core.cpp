@@ -640,7 +640,10 @@ Status Vault::recover(const RecoveryKey& key, const std::string& next, uint32_t*
   // The new passphrase wrap is written before the vault opens: a power cut
   // leaves either the old passphrase or the new one working, never neither.
   Meta m = meta_;
-  s = wrapDek(next, meta_.pass.iterations, dek, m.pass);
+  // Unlike the passphrase, the recovery key does not vouch for the stored
+  // cost: somebody with the flash chip could have lowered it.
+  const uint32_t floor = opt_.kdfIterations ? opt_.kdfIterations : kMinIterations;
+  s = wrapDek(next, std::max(meta_.pass.iterations, floor), dek, m.pass);
   if (s == Status::Ok) s = writeMeta(m);
   if (s != Status::Ok) {
     mem::zeroize(dek.data(), dek.size());
@@ -737,7 +740,9 @@ Status Vault::loadEntries() {
 }
 
 void Vault::lock() {
+  ++lockWaiting_;  // a backup being sent stops at the next account
   std::lock_guard<std::mutex> g(m_);
+  --lockWaiting_;
   wipeKeys();
   slots_.clear();
   slots_.shrink_to_fit();
@@ -1048,8 +1053,8 @@ Status Vault::exportBackupStream(const std::string& backupPass,
     backup::writeEntry(item, e);
     const bool sent = emitPlain(item.data(), item.size());
     wipe(item);
-    if (!sent) sendFailed = true;
-    return sent;
+    if (!sent || lockWaiting_ != 0) sendFailed = true;
+    return !sendFailed;
   });
   if (traversed != Status::Ok) return traversed;
   if (sendFailed) return Status::StorageError;
@@ -1130,8 +1135,13 @@ Status Vault::checkBackup(const std::string& backupPass, const std::string& json
 
 Status Vault::prepareBackupStream(const std::string& backupPass, const BackupSource& source,
                                   BackupImport& out) {
-  std::lock_guard<std::mutex> g(m_);
-  if (Status s = requireUnlocked(); s != Status::Ok) return s;
+  {
+    std::lock_guard<std::mutex> g(m_);
+    if (Status s = requireUnlocked(); s != Status::Ok) return s;
+  }
+  // Not under the mutex: `source` reads a socket, and a client that trickles
+  // bytes would keep the button from locking the vault for minutes. Nothing
+  // below touches vault state; check and commit ask again whether it is open.
   out.impl_ = std::make_unique<BackupImport::Impl>();
   const Status s = backup::readStream(p_.crypto, backupPass, source, maxEntries(),
                                       out.impl_->entries, out.impl_->passkeys);
@@ -1466,7 +1476,7 @@ Status Vault::selectHome() {
   // that does not mount, or has none, was never committed, unless the
   // partition says the vault moved: then it was lost (or a factory reset was
   // cut short) and only another factory reset goes on, never a guess.
-  const bool tailUp = p_.tail->mount();
+  const bool tailUp = tailUp_ = p_.tail->mount();
   const Storage::Read home = tailUp ? p_.tail->read(kHomePath, b) : Storage::Read::NotFound;
   if (home == Storage::Read::Error) return Status::StorageError;
   if (home == Storage::Read::Ok) {
@@ -1518,6 +1528,9 @@ std::string Vault::movedBy() {
 Status Vault::migrate(const std::function<void()>& tick) {
   std::lock_guard<std::mutex> g(m_);
   if (!migrationPending()) return Status::Invalid;
+  // Nothing worth moving, and a tail that did not mount could be the real
+  // vault failing to mount once: formatting it would be the end of it.
+  if (!initialized_ && !tailUp_) return Status::StorageError;
   Storage& from = p_.storage;
   Storage& to = *p_.tail;
   auto yield = [&tick] {
@@ -1543,6 +1556,8 @@ Status Vault::migrate(const std::function<void()>& tick) {
       }
     }
   }
+  // A vault is only its files with meta.bin (the wrapped key).
+  if (initialized_ && std::find(copies.begin(), copies.end(), kMetaPath) == copies.end()) return Status::StorageError;
   std::vector<std::string> stray;
   if (!from.list(bucket::kDir, stray)) return Status::StorageError;
   if (!stray.empty()) return Status::Invalid;

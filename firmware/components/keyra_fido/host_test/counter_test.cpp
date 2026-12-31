@@ -62,10 +62,12 @@ void secureAtUnlock() {
   r.nvs.erase();
   CHECK(r.next() > 1013);
 
-  Rig fresh;  // never signed: still reserves, and an erase then changes nothing
+  Rig fresh;  // reserved before the first signature: an erase after some must not start over
   CHECK(fresh.counter.secure());
+  uint32_t before = 0;
+  for (int i = 0; i < 300; ++i) before = fresh.next();
   fresh.nvs.erase();
-  CHECK(fresh.next() == 1);
+  CHECK(fresh.next() > before);
 }
 
 // A restore raises the reservation past the backup's counter (the vault does
@@ -109,7 +111,8 @@ void lastIssuedRule() {
   CHECK(lastIssued(0, 2047) == 2047);
   CHECK(lastIssued(1024, 2047) == 1024);
   CHECK(lastIssued(1023, 2047) == 2047);
-  CHECK(lastIssued(0, kCounterBlock - 1) == 0);  // reserved before anything was signed
+  CHECK(lastIssued(0, kCounterBlock - 1) == kCounterBlock - 1);  // never signed looks like erased: skip ahead
+  CHECK(lastIssued(1, kCounterBlock - 1) == 1);
 }
 
 }  // namespace

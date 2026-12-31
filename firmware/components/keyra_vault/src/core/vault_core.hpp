@@ -297,12 +297,14 @@ class Vault {
   Platform p_;
   Options opt_;
   Storage* fs_;           // the filesystem that holds the vault: p_.storage or *p_.tail
+  bool tailUp_ = false;   // the tail mounted at init
   bool onTail_ = false;   // the vault belongs in the tail (moved, or meant to be)
   std::string floor_;     // vault.home's firmware version
   std::mutex m_;  // backed by FreeRTOS on device; std::atomic flags keep state polls lock-free
   std::atomic<bool> ready_{false}, initialized_{false}, unlocked_{false};
   std::atomic<bool> buckets_{false};  // entry layout 2 (vault.home present)
   std::atomic<uint32_t> generation_{0};
+  std::atomic<uint32_t> lockWaiting_{0};  // lock() calls waiting for m_
   Meta meta_;
   Key dek_{};
   std::vector<Slot, ZeroingAllocator<Slot>> slots_;

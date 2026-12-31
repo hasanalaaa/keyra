@@ -151,6 +151,27 @@ TEST(a_vault_never_set_up_moves_too) {
   CHECK(b.tail.files.count("meta.bin") == 1 && b.part.files == (Files{{"meta.bin", kTombstone}}));
 }
 
+// The tail may be the real vault failing to mount once (an empty partition, no
+// tombstone yet): never format it for the sake of an empty one.
+TEST(an_empty_vault_never_formats_a_tail_that_does_not_mount) {
+  const OldVault old = makeOld(3);
+  Board b({}, old.files);
+  b.tail.mountOk = false;
+  CHECK(b.reboot().init() == Status::Ok && !b->initialized());
+  CHECK(b->migrate() != Status::Ok);
+  CHECK(b.tail.files == old.files);
+}
+
+TEST(a_list_without_the_meta_file_never_moves) {
+  const OldVault old = makeOld(3);
+  Board b(old.files);
+  CHECK(b->init() == Status::Ok);
+  b.part.files.erase("meta.bin");  // as if the directory had been read in part
+  const Files before = b.part.files;
+  CHECK(b->migrate() == Status::StorageError);
+  CHECK(!b.committed() && b.part.files == before);
+}
+
 TEST(no_tail_means_no_move) {
   const OldVault old = makeOld(3);
   Board b(old.files, {}, false);

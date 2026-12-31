@@ -539,6 +539,12 @@ esp_err_t sendSession(httpd_req_t* r, uint32_t trustId, const std::string& ktTok
   return http::sendJson(r, http::k200, o.get());
 }
 
+// The passphrase or recovery key was right: a factory reset somebody armed
+// while Keyra was locked is withdrawn before it can take the owner's press.
+void withdrawStrangersReset() {
+  if (machine().withdrawUnowned(actions::Op::FactoryReset)) ESP_LOGW(TAG, "withdrew a factory reset armed while locked");
+}
+
 esp_err_t postUnlock(Ctx& c) {
   json::Secret pass;
   esp_err_t err = ESP_OK;
@@ -555,6 +561,7 @@ esp_err_t postUnlock(Ctx& c) {
     return sendRetry(c.r, http::k429, "rate_limited", "Too many attempts", retryMs);
   }
   if (st != Status::Ok) return sendVaultError(c.r, st);
+  withdrawStrangersReset();
 
   // Home network (SPEC §8.2): the right passphrase is not enough until this
   // browser has been approved once with the button. Checked after the KDF so
@@ -587,6 +594,7 @@ esp_err_t postUnlockRecovery(Ctx& c) {
   const bool approval = trust::needsApproval(c.via == net::Via::Home, trustId != 0);
   // Prove the key first, so the button is only asked for when it was right.
   st = approval ? vault::checkRecovery(key, &retryMs) : vault::recover(key, next.s, &retryMs);
+  if (st == Status::Ok) withdrawStrangersReset();
   if (st == Status::Ok && approval) {
     for (volatile uint8_t& b : key) b = 0;
     return trust::requestApproval(c.r);
@@ -1312,10 +1320,14 @@ esp_err_t postRestore(Ctx& c) {
 }
 
 esp_err_t postFactoryReset(Ctx& c) {
-  return sendAwaitingButton(c.r, machine().tryAwaitPresence(actions::Op::FactoryReset, [] {
+  // Without a session it was asked for while locked (needsSession): it may wipe
+  // a locked Keyra only, whatever happened between the request and the press.
+  const bool signedIn = c.session;
+  return sendAwaitingButton(c.r, machine().awaitPresence(actions::Op::FactoryReset, [signedIn] {
+    if (!signedIn && vault::unlocked()) return false;
     commitFactoryReset();
     return true;
-  }));
+  }, signedIn ? c.token : std::string()));
 }
 
 void addPeer(cJSON* o, const ble::Peer& p) {
@@ -1654,6 +1666,13 @@ esp_err_t handleApi(httpd_req_t* r, Method method, std::string_view path) {
   if (c.match.kind == Match::Kind::NotFound) return http::sendError(r, http::k404, "not_found", "No such endpoint");
   if (c.match.kind == Match::Kind::MethodNotAllowed)
     return http::sendError(r, http::k405, "method_not_allowed", "Method not allowed");
+
+  // Anyone on the network can send these: no 64 KB body for a passphrase (it is
+  // one allocation, and a board without PSRAM has none to spare).
+  if (!restore && r->content_len > http::kMaxOpenBody && !isAgent(c.match.route) && !needsSession(c.match.route, true)) {
+    http::sendError(r, http::k413, "too_large", "Request body too large");
+    return ESP_FAIL;
+  }
 
   if (method != Method::Get) {
     const bool hasOrigin = httpd_req_get_hdr_value_len(r, "Origin") > 0;

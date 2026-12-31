@@ -274,6 +274,14 @@ void olderRecordsAndExtension() {
 }
 
 void rateLimit() {
+  {
+    RateLimit many;  // 16 tags in turn: each keeps its own count
+    int64_t wait = 0;
+    size_t allowed = 0;
+    for (int round = 0; round < 50; ++round)
+      for (uint32_t key = 1; key <= RateLimit::kMaxKeys; ++key) allowed += many.allow(key, 1000, wait) ? 1 : 0;
+    CHECK(allowed == RateLimit::kMaxKeys * RateLimit::kMax);
+  }
   RateLimit rl;
   int64_t retry = -1;
   for (size_t i = 0; i < RateLimit::kMax; ++i) CHECK(rl.allow(1, 1000 + int64_t(i) * 100, retry) && retry == 0);

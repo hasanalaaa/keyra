@@ -222,6 +222,11 @@ class Machine {
   std::optional<Armed> tryAwaitPresence(Op op, Commit commit) { return awaitPresence(op, std::move(commit), {}); }
   // Lock ends every session, so items armed through a session must not outlive it.
   void dropSessionItems();
+  // Withdraws a waiting `op` that nobody owns (armed without a session). Called
+  // when someone proves the passphrase: a factory reset any device on the
+  // network may ask for while Keyra is locked must not be what the owner's
+  // next press approves. False when there was none.
+  bool withdrawUnowned(Op op);
 
   // Whether the armed action's Bluetooth host is connected and ready. Until it
   // is, a short press types nothing (the action stays armed) and expiry
