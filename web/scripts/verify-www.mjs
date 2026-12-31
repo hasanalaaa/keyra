@@ -7,49 +7,66 @@ import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 
 const DIR = 'firmware/components/keyra_api/www';
-const root = fileURLToPath(new URL('../../', import.meta.url));
-const git = (...args) => execFileSync('git', args, { cwd: root, maxBuffer: 64 * 1024 * 1024 });
 
-// path → decoded body, from the layout postbuild.mjs writes.
-function unpack(pack) {
+// The whole gzip member and nothing after it: a browser and Node may treat trailing bytes differently.
+function gunzip(name, bytes) {
+  const { buffer, engine } = gunzipSync(bytes, { info: true });
+  if (engine.bytesWritten !== bytes.length) throw new Error(`${name}: data after the gzip stream`);
+  return buffer;
+}
+
+// Every entry in pack order, with all the fields asset_pack.cpp reads. The firmware serves the first entry
+// with a matching path, so a repeated path could hide one from a by-name comparison: refused.
+export function unpack(pack) {
   if (pack.toString('latin1', 0, 4) !== 'KYA1') throw new Error('assets.pack: bad magic');
-  const out = new Map();
-  for (let o = 4; o < pack.length; ) {
-    const text = () => {
-      const n = pack.readUInt16LE(o);
-      o += 2 + n;
-      return pack.toString('utf8', o - n, o);
-    };
-    const path = text();
-    const type = text();
-    const gzip = pack[o] === 1;
-    const size = pack.readUInt32LE(o + 1);
-    o += 5 + size;
-    const body = pack.subarray(o - size, o);
-    out.set(`${path} (${type.replace('\0', '')})`, gzip ? gunzipSync(body) : body);
+  let o = 4;
+  const take = (n) => {
+    if (o + n > pack.length) throw new Error('assets.pack: truncated');
+    return pack.subarray(o, (o += n));
+  };
+  const entries = [];
+  const seen = new Set();
+  while (o < pack.length) {
+    const path = take(take(2).readUInt16LE()).toString('latin1');
+    const type = take(take(2).readUInt16LE()).toString('latin1');
+    const flags = take(1)[0];
+    const body = take(take(4).readUInt32LE());
+    if (seen.has(path)) throw new Error(`assets.pack: ${path} appears twice`);
+    if (flags > 1) throw new Error(`assets.pack: ${path} has unknown flags ${flags}`);
+    seen.add(path);
+    entries.push({ name: path, meta: JSON.stringify([type, flags]), body: flags ? gunzip(path, body) : body });
+  }
+  return entries;
+}
+
+export function contents(names, read) {
+  return [...names].sort().flatMap((name) => {
+    const bytes = read(name);
+    if (name === 'assets.pack') return unpack(bytes);
+    return [{ name, meta: '', body: name.endsWith('.gz') ? gunzip(name, bytes) : bytes }];
+  });
+}
+
+// Names of the entries that differ, in content, metadata or order.
+export function differences(a, b) {
+  const out = [];
+  for (let i = 0; i < Math.max(a.length, b.length); ++i) {
+    const [x, y] = [a[i], b[i]];
+    if (!x || !y || x.name !== y.name || x.meta !== y.meta || !x.body.equals(y.body)) out.push(`${x?.name ?? '(none)'} | ${y?.name ?? '(none)'}`);
   }
   return out;
 }
 
-function contents(names, read) {
-  const all = new Map();
-  for (const name of names) {
-    const bytes = read(name);
-    if (name === 'assets.pack') for (const [path, body] of unpack(bytes)) all.set(path, body);
-    else all.set(name, name.endsWith('.gz') ? gunzipSync(bytes) : bytes);
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const root = fileURLToPath(new URL('../../', import.meta.url));
+  const git = (...args) => execFileSync('git', args, { cwd: root, maxBuffer: 64 * 1024 * 1024 });
+  const committed = contents(git('ls-tree', '--name-only', `HEAD:${DIR}`).toString().trim().split('\n'), (f) => git('show', `HEAD:${DIR}/${f}`));
+  const built = contents(readdirSync(`${root}${DIR}`), (f) => readFileSync(`${root}${DIR}/${f}`));
+  const stale = differences(committed, built);
+  if (stale.length) {
+    console.error(`${DIR} is out of date: commit the rebuilt assets\n  committed | built`);
+    for (const line of stale) console.error(`  ${line}`);
+    process.exit(1);
   }
-  return all;
+  console.log(`${DIR}: ${built.length} files match the source`);
 }
-
-const committed = contents(git('ls-tree', '--name-only', `HEAD:${DIR}`).toString().trim().split('\n'), (f) => git('show', `HEAD:${DIR}/${f}`));
-const built = contents(readdirSync(`${root}${DIR}`), (f) => readFileSync(`${root}${DIR}/${f}`));
-
-const stale = [...new Set([...committed.keys(), ...built.keys()])].filter(
-  (k) => !committed.has(k) || !built.has(k) || !committed.get(k).equals(built.get(k)),
-);
-if (stale.length) {
-  console.error(`${DIR} is out of date: commit the rebuilt assets`);
-  for (const k of stale) console.error(`  ${!built.has(k) ? 'only committed' : !committed.has(k) ? 'only built' : 'differs'}: ${k}`);
-  process.exit(1);
-}
-console.log(`${DIR}: ${built.size} files match the source`);
