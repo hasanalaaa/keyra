@@ -226,7 +226,7 @@ Conventions
 
 | Method & path | Auth | Body → Response |
 |---|---|---|
-| GET `/api/state` | none | `{device:{name,version,model,mac,board}` (`board`: the `KEYRA_BOARD_ID`, §2)`, initialized, unlocked, maxEntries` (§6.1)`, session:bool, autoLockMin, host:{usb, ble, capsLock, output, bleTarget, connecting, usbOs?}` (§8.1, §10.5; `usbOs` with a session only)`, pending:Pending\|null, last:Result\|null, presence:{awaiting:bool, op:string\|null, expiresIn:ms, result:{op, ok:bool, code:"done"\|"failed"\|"expired"\|"cancelled", at:ms_ago}\|null}, net?` (§8.2)`, timeValid:bool, graceMs` (always 0 since 0.5, §12.5b)`, update?` (§14, session only)`, nvsReset?` (below)`, request?` (§12.6a: only with `?requestId=`)`}` — polled ~1 s while something is pending, else ~5 s |
+| GET `/api/state` | none | `{device:{name,version,model,mac,board,powerDip,restart,recovered?,uptimeSec}` (`board`: the `KEYRA_BOARD_ID`, §2; the last four: §8.3)`, initialized, unlocked, maxEntries` (§6.1)`, session:bool, autoLockMin, host:{usb, ble, capsLock, output, bleTarget, connecting, usbOs?}` (§8.1, §10.5; `usbOs` with a session only)`, pending:Pending\|null, last:Result\|null, presence:{awaiting:bool, op:string\|null, expiresIn:ms, result:{op, ok:bool, code:"done"\|"failed"\|"expired"\|"cancelled", at:ms_ago}\|null}, net?` (§8.2)`, timeValid:bool, graceMs` (always 0 since 0.5, §12.5b)`, update?` (§14, session only)`, nvsReset?` (below)`, request?` (§12.6a: only with `?requestId=`)`}` — polled ~1 s while something is pending, else ~5 s |
 | POST `/api/setup` | none, only if !initialized | `{passphrase, wifiPassword, deviceName?}` → 202 `{awaiting:"button", expiresIn}`; completes when the button is pressed (watch `state.presence` / `state.initialized`). passphrase 10–128 chars; wifiPassword 8–63 printable ASCII and ≠ `keyra1234`. The client then calls unlock. AP restarts with the new password ~3 s after commit. |
 | POST `/api/unlock` | none | `{passphrase}` → 200 `{csrf, failedAttempts, nvsReset?}` (§15, below) / 401 `{error:"wrong", retryAfterMs}` / 429 `{error:"rate_limited", retryAfterMs}` / 202 trust the browser first (§8.2) |
 | POST `/api/lock` | session | → 204 |
@@ -545,6 +545,48 @@ Wi-Fi.
   reply, and Apple/Windows resolvers otherwise wait ~5 s on it — long enough
   for phones on the home network to time out). `via` treats a native IPv6
   request as AP only when its local address is the AP's link-local address.
+
+### 8.3 One slow client, and a network side that hangs
+
+**Slow clients.** One task serves every HTTP request, one at a time, and a
+socket timeout starts again with every byte. `keyra_api/src/pace.hpp` bounds
+what one connection may take of it, whatever it sends:
+
+- request line and headers: 5 s in all, from their first byte;
+- what a refused request leaves of its body: 5 s plus 1 s per 32 KiB (an
+  accepted body has the same kind of limit where it is read);
+- the answer: 10 s plus 1 s per 8 KiB taken.
+
+The connection is closed when a limit is passed; a socket wait already running
+(5 s at most) ends first. An idle kept-open connection is not limited, and a
+request handed to the slow worker (unlock, backup, restore, update) is not held
+to these: it does not occupy the HTTP task. Several such clients at once still
+add up, and nothing stops one from coming back (SECURITY.md, denial of service).
+The separate HTTPS lab profile does not time the headers and the answer.
+
+**Recovery.** When the network side hangs, USB typing goes on and everything
+else is dead until someone pulls the plug; the task watchdog only logs. Once a
+second the actions task asks the TCP/IP task and the net task for a sign of
+life and looks at how long the HTTP task has been in one request. No answer for
+60 s, 3 min or 5 min restarts Keyra (which locks the vault), as does a boot that
+takes over 2 min from USB start to the API. While Keyra types, waits for a
+security-key touch or runs a slow request, a hang is given 10 min. After three
+such restarts in a row Keyra stays up until it has run for an hour, so a lasting
+fault does not make the keyboard come and go all the time
+(`keyra_api/src/guard.hpp`; the count is in RTC memory and ends with the power).
+An update still on probation that hangs is rolled back by such a restart (§14).
+
+A radio that hears nothing leaves every task answering, so it has its own rule:
+with home Wi-Fi on, ten minutes without any sign of the home network (not found,
+no reply; a refused password is a sign) restart the Wi-Fi driver, and again
+every ten minutes, unless a phone is on Keyra's own Wi-Fi (`link.hpp`
+`kSilentRadioMs`). With home Wi-Fi off a dead radio is not noticed.
+
+**Diagnostics** in `GET /api/state` → `device`, without a session: `restart` =
+why the chip last started (`power`, `brownout`, `software`, `crash`, `watchdog`,
+`other`), `recovered` = what the restart above was for (`network`, `wifi`,
+`web`, `boot`; absent otherwise), `uptimeSec`. `powerDip` is `restart` =
+`brownout`.
 
 ---
 

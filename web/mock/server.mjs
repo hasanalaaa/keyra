@@ -1910,7 +1910,8 @@ async function api(req, res, path) {
       return send(res, 200, {
         storageReady: process.env.MOCK_STORAGE_ERROR !== '1',
         device: { ...device, name: session || via === 'ap' ? settings.deviceName : 'Keyra',
-          mac: session || via === 'ap' ? device.mac : '', powerDip: process.env.MOCK_POWER_DIP === '1' },
+          mac: session || via === 'ap' ? device.mac : '', powerDip: process.env.MOCK_POWER_DIP === '1',
+          restart: process.env.MOCK_POWER_DIP === '1' ? 'brownout' : 'power', uptimeSec: Math.floor(process.uptime()) },
         initialized: vault !== null,
         unlocked,
         session,

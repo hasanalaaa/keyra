@@ -45,6 +45,14 @@ struct Status {
 Status status();
 std::string homeIp();  // Status::homeIp without the rest
 
+// Asks the TCP/IP task and the net task for a sign of life and returns at once:
+// how long each has owed an answer (0 = none owed). Call it every second or so.
+struct Silence { int64_t stackMs = 0, taskMs = 0; };
+Silence askForLife();
+// Before a restart because of a hang: esp_restart() first stops the Wi-Fi
+// driver, and would wait forever for one that no longer answers.
+void dontStopWifiOnRestart();
+
 struct Network {
   std::string ssid;
   int rssi = 0;

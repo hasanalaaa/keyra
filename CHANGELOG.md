@@ -24,8 +24,19 @@ All notable changes to Keyra are documented here. The format follows
 - **Tags:** the rate limit holds for all 16 (it stopped working at 10).
 - **Network:** routes that need no session take at most 8 KB, and a home router that gives Keyra the address
   192.168.4.1 no longer makes home clients look like clients of Keyra's own Wi-Fi.
+- **One slow client can no longer keep everyone else out.** A device on the network could send a request one
+  byte a second, without signing in, and Keyra answered nobody until it stopped. Headers, refused bodies and
+  answers now have a time limit that new bytes do not extend.
 - **Browser extension:** in Chrome and Edge, a page can no longer cover Keyra's menu and lead your click to a
   login you do not see.
+
+### Added
+
+- **Keyra restarts itself when its network side hangs**, instead of staying off the network with USB typing
+  still working until someone pulls the plug. At most three times in a row, then once an hour. When it finds no
+  sign of the home network for ten minutes, it restarts only its Wi-Fi radio.
+- `GET /api/state` says why Keyra last started (`device.restart`, `device.recovered`) and how long ago
+  (`device.uptimeSec`).
 
 ### Fixed
 

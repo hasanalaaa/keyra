@@ -50,6 +50,9 @@ source "${IDF_PATH:-$HOME/esp/esp-idf-v6.0.2}/export.sh" >/dev/null
   -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.release" build >/dev/null && echo "release: ok")
 python3 tools/check_release.py devkitc1 "$out/fw-release/sdkconfig"
 
+step "Slow clients against the real HTTP server (host)"
+IDF_PATH="${IDF_PATH:-$HOME/esp/esp-idf-v6.0.2}" firmware/test/httpd/run.sh
+
 step "Board profiles (release, unsigned)"
 tools/build_boards.sh --unsigned --out "$out/boards"
 

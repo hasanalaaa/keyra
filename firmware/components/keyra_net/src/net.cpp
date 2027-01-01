@@ -17,6 +17,7 @@
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
@@ -25,6 +26,7 @@
 #include "freertos/task.h"
 #include "link.hpp"
 #include "lwip/sockets.h"
+#include "lwip/tcpip.h"
 #include "mdns.h"
 #include "scan_list.hpp"
 #include "sdkconfig.h"
@@ -71,6 +73,8 @@ std::shared_ptr<ScanJob> g_scan;
 Status g_status;
 uint32_t g_homeAddr = 0;  // g_status.homeIp as a number
 std::atomic<int64_t> g_syncedAt{0};
+// When each was asked for a sign of life it has not given yet (askForLife); 0 = none owed.
+std::atomic<int64_t> g_stackAskedAt{0}, g_taskAskedAt{0};
 
 // ---- start() once, then net task only ----
 bool g_started = false;
@@ -470,6 +474,7 @@ void publish() {
 void netTask(void*) {
   int64_t lastCheck = 0;
   for (;;) {
+    g_taskAskedAt = 0;
     Msg m;
     if (xQueueReceive(g_q, &m, kTick) == pdTRUE) {
       do {
@@ -485,6 +490,10 @@ void netTask(void*) {
       if (g_associated) avoidCurrentNode(now);
       g_associated = false;
       esp_wifi_disconnect();
+    }
+    if (plan.restartRadio && stations() == 0) {  // not under a phone on Keyra's own Wi-Fi
+      ESP_LOGW(TAG, "no sign of the home network for %lld min; restarting the radio", Link::kSilentRadioMs / 60000);
+      applyAp(g_ap, now);
     }
     if (plan.connect) {
       pinNode(now);
@@ -598,6 +607,29 @@ esp_err_t setHome(const Home& h) {
   }
   wake();
   return ESP_OK;
+}
+
+Silence askForLife() {
+  if (!g_started) return {};
+  static bool posted = false;  // one caller: the actions task
+  const int64_t now = monoMs();
+  if (g_stackAskedAt == 0) {
+    g_stackAskedAt = now;
+    posted = false;
+  }
+  // A full mailbox is no answer either: the question stands and is posted later.
+  if (!posted) posted = tcpip_try_callback([](void*) { g_stackAskedAt = 0; }, nullptr) == ERR_OK;
+  int64_t none = 0;
+  g_taskAskedAt.compare_exchange_strong(none, now);
+  const int64_t stack = g_stackAskedAt, task = g_taskAskedAt;
+  return {stack ? now - stack : 0, task ? now - task : 0};
+}
+
+void dontStopWifiOnRestart() {
+  // Registered by esp_netif_create_default_wifi_*; through void* because it returns an esp_err_t.
+  const auto stop = reinterpret_cast<shutdown_handler_t>(reinterpret_cast<void*>(&esp_wifi_stop));
+  const esp_err_t err = esp_unregister_shutdown_handler(stop);
+  if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) ESP_LOGW(TAG, "shutdown handler: %s", esp_err_to_name(err));
 }
 
 int stations() {

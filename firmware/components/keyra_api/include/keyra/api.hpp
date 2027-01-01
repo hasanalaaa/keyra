@@ -11,6 +11,10 @@ esp_err_t start();
 // Call once boot is complete. After an update's first boot: keep it when
 // `healthy`, else go back to the previous firmware (SPEC §14).
 void confirmBoot(bool healthy);
+// Around everything in boot that can hang: when bootDone() does not follow
+// bootBegin() in time, Keyra restarts (SPEC §8.3).
+void bootBegin();
+void bootDone();
 // The running firmware is confirmed (no automatic rollback can follow); the
 // vault's one-time move to the 16 MB tail waits for this (SPEC §6.1).
 bool imageConfirmed();

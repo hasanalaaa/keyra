@@ -7,6 +7,7 @@
 #include "json.hpp"
 #include "runtime.hpp"
 #include "server.hpp"
+#include "watch.hpp"
 
 namespace keyra::api {
 
@@ -23,6 +24,8 @@ esp_err_t start() {
 }
 
 void confirmBoot(bool healthy) { update::confirmBoot(healthy); }
+void bootBegin() { watch::bootBegin(); }
+void bootDone() { watch::bootDone(); }
 bool imageConfirmed() { return update::imageConfirmed(); }
 
 }  // namespace keyra::api

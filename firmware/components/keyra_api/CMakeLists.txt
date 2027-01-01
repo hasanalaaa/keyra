@@ -8,6 +8,7 @@ idf_component_register(
          "src/version.cpp" "src/handlers_update.cpp" "src/tokens.cpp" "src/handlers_agent.cpp" "src/host_match.cpp"
          "src/companion.cpp"
          "src/tags.cpp" "src/handlers_tags.cpp" "src/records.cpp" "src/burn.cpp" "src/nvs_reset.cpp" "src/asset_pack.cpp"
+         "src/pace.cpp" "src/paced.cpp" "src/guard.cpp" "src/watch.cpp"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "src"
     REQUIRES esp_common keyra_net

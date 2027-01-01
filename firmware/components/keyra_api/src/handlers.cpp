@@ -4,6 +4,7 @@
 #include "handlers.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <ctime>
 #include <mutex>
 #include <optional>
@@ -37,11 +38,13 @@
 #include "keyra/settings.hpp"
 #include "keyra/vault.hpp"
 #include "runtime.hpp"
+#include "paced.hpp"
 #include "sdkconfig.h"
 #include "tags.hpp"
 #include "trusted.hpp"
 #include "type_request.hpp"
 #include "validate.hpp"
+#include "watch.hpp"
 #include "clock.hpp"
 #include "keyra/net.hpp"
 
@@ -369,6 +372,19 @@ bool commitRestore(RestoreJob& j, bool replace) {
 
 // ---------- endpoints ----------
 
+const char* restartName(esp_reset_reason_t r) {
+  switch (r) {
+    case ESP_RST_POWERON: return "power";
+    case ESP_RST_BROWNOUT: return "brownout";
+    case ESP_RST_SW: return "software";
+    case ESP_RST_PANIC: return "crash";
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT: return "watchdog";
+    default: return "other";
+  }
+}
+
 esp_err_t getState(Ctx& c) {
   const std::string requestId = http::query(c.r, "requestId", 32);
   if (!requestId.empty() && !actions::validRequestId(requestId))
@@ -384,6 +400,11 @@ esp_err_t getState(Ctx& c) {
   // The supply dipped below what the chip needs and it restarted: usually a phone's USB port
   // or a thin cable. The app says so; it explains a keyboard that keeps coming and going.
   cJSON_AddBoolToObject(dev, "powerDip", esp_reset_reason() == ESP_RST_BROWNOUT);
+  // Why it last started and how long ago: what tells a hang from a pulled plug (SPEC §8.3).
+  cJSON_AddStringToObject(dev, "restart", restartName(esp_reset_reason()));
+  if (watch::restartedFor() != guard::Part::None)
+    cJSON_AddStringToObject(dev, "recovered", guard::partName(watch::restartedFor()));
+  cJSON_AddNumberToObject(dev, "uptimeSec", static_cast<double>(monoMs() / 1000));
   cJSON_AddBoolToObject(o.get(), "storageReady", vault::storageReady());
   cJSON_AddBoolToObject(o.get(), "initialized", vault::initialized());
   cJSON_AddBoolToObject(o.get(), "unlocked", vault::unlocked());
@@ -1440,11 +1461,13 @@ bool isSlow(Route r) {
 esp_err_t dispatch(Ctx& c);
 
 QueueHandle_t g_slowQueue = nullptr;
+std::atomic<bool> g_slowBusy{false};
 
 void slowWorker(void*) {
   for (;;) {
     Ctx* job = nullptr;
     xQueueReceive(g_slowQueue, &job, portMAX_DELAY);
+    g_slowBusy = true;
     httpd_req_t* r = job->r;
     // The request may have waited behind another (a restore runs seconds of
     // PBKDF2): its session may have ended, or the vault locked, since then.
@@ -1453,7 +1476,9 @@ void slowWorker(void*) {
     const esp_err_t sent = stale ? http::sendError(r, http::k401, "locked", "Vault is locked") : dispatch(*job);
     if (sent != ESP_OK) ESP_LOGW(TAG, "slow request failed to send");
     delete job;  // wipes the parsed body (cJSON frees are zeroised)
+    paced::returned(r);
     httpd_req_async_handler_complete(r);
+    g_slowBusy = false;
   }
 }
 
@@ -1462,11 +1487,13 @@ esp_err_t deferToWorker(Ctx& c) {
   httpd_req_t* copy = nullptr;
   if (httpd_req_async_handler_begin(c.r, &copy) != ESP_OK)
     return http::sendError(c.r, http::k500, "no_memory", "Out of memory");
+  paced::detached(copy);
   Ctx* job = new Ctx{copy, c.match, c.session, std::move(c.token), std::move(c.body), c.via, std::move(c.bearer),
                      c.generation};
   if (xQueueSend(g_slowQueue, &job, 0) != pdTRUE) {
     delete job;
     http::sendError(copy, http::k503, "busy", "Keyra is busy; try again");
+    paced::returned(copy);
     httpd_req_async_handler_complete(copy);
   }
   return ESP_OK;
@@ -1728,6 +1755,8 @@ esp_err_t handleApi(httpd_req_t* r, Method method, std::string_view path) {
   }
   return isSlow(c.match.route) ? deferToWorker(c) : dispatch(c);
 }
+
+bool slowWorkerBusy() { return g_slowBusy; }
 
 esp_err_t startSlowWorker() {
   g_slowQueue = xQueueCreate(kSlowQueueLen, sizeof(Ctx*));
