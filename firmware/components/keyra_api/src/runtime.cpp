@@ -10,6 +10,7 @@
 #include "burn.hpp"
 #include "handlers_kbd.hpp"
 #include "sequence_run.hpp"
+#include "watch.hpp"
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_system.h"
@@ -380,6 +381,7 @@ void actionsTask(void*) {
     }
     maybeAutoLock();
     maybeReconfigureNet();
+    watch::tick();
     if (const int64_t at = g_restartAt.load(); at != 0 && monoMs() >= at) safeRestart();
     const io::Led want = fido::ledActive()
                              ? io::Led::Fido
@@ -449,6 +451,8 @@ void safeRestart() {
   vTaskDelay(pdMS_TO_TICKS(100));
   esp_restart();
 }
+
+bool typing() { return g_typing; }
 
 esp_err_t startTasks() {
   // Typing calls into the vault (decrypt) and TinyUSB; commits run setup/restore.

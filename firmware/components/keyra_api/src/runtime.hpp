@@ -29,6 +29,8 @@ void restartSoon();
 // Waits (≤15 s) for GPIO0 to be released so the ROM does not latch download mode.
 [[noreturn]] void safeRestart();
 
+bool typing();  // a typing job is running
+
 esp_err_t startTasks();
 
 }  // namespace keyra::api

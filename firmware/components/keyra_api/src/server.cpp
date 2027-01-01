@@ -13,6 +13,7 @@
 #include "handlers.hpp"
 #include "http.hpp"
 #include "keyra/net.hpp"
+#include "paced.hpp"
 #include "runtime.hpp"
 
 
@@ -140,6 +141,8 @@ esp_err_t handleAny(httpd_req_t* r) {
   return http::sendError(r, http::k404, "not_found", "Not found");
 }
 
+esp_err_t handlePaced(httpd_req_t* r) { return paced::handle(r, handleAny); }
+
 }  // namespace
 
 esp_err_t startServer() {
@@ -157,12 +160,13 @@ esp_err_t startServer() {
 #ifdef KEYRA_PROVISIONED
   ESP_RETURN_ON_ERROR(provisioned::start(&server, cfg), TAG, "https only");
 #else
+  cfg.open_fn = paced::onOpen;
   ESP_RETURN_ON_ERROR(httpd_start(&server, &cfg), TAG, "httpd_start");
 #endif
   const httpd_uri_t any = {
       .uri = "/*",
       .method = static_cast<httpd_method_t>(HTTP_ANY),
-      .handler = handleAny,
+      .handler = handlePaced,
       .user_ctx = nullptr,
   };
   ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &any), TAG, "register");

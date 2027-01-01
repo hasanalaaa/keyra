@@ -84,6 +84,7 @@ extern "C" void app_main() {
     vs = keyra::vault::init();
     if (vs != keyra::vault::Status::Ok) ESP_LOGE(TAG, "vault init: %s", keyra::vault::statusName(vs));
   }
+  keyra::api::bootBegin();
   keyra::hid::init(kDevCdc);
   // The security key is an extra: typing keeps working if its task cannot start.
   if (!keyra::fido::start()) ESP_LOGE(TAG, "FIDO security key unavailable");
@@ -98,6 +99,7 @@ extern "C" void app_main() {
       s.bleConnect == keyra::settings::BleConnect::Always ? keyra::ble::Connect::Always : keyra::ble::Connect::OnDemand);
   if (be != ESP_OK) ESP_LOGE(TAG, "Bluetooth unavailable: %s", esp_err_to_name(be));
   ESP_ERROR_CHECK(keyra::api::start());
+  keyra::api::bootDone();
   // A just-installed update starts its probation here (SPEC §14): a crash
   // before it ends, or a vault the old firmware could read and this one
   // cannot, sends the bootloader back to the previous firmware. A storage

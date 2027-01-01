@@ -547,7 +547,10 @@ so you can decide for yourself.
   this project enforces or proves that, so your trust in updates is also trust
   in that computer. A leaked key would be announced in a security advisory.
 - **Denial of service** stays out of scope: one HTTP server task serves every
-  client, so a flood from the network slows Keyra down. Unknown tokens and tags
+  client, so a flood from the network slows Keyra down. A single slow client
+  can hold that task for seconds, no longer for as long as it likes, and a hung
+  network side restarts Keyra (SPEC §8.3); several slow clients that keep coming
+  back still keep others out. Unknown tokens and tags
   are now refused before any flash read or decryption (SPEC §17, §18), which
   removes the cheapest such flood. Two cheaper nuisances remain: wrong
   passphrases from any device on the network count towards the same delay as

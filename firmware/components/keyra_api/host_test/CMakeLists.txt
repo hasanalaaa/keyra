@@ -2,6 +2,8 @@ add_executable(keyra_api_actions_test actions_test.cpp ../src/actions.cpp)
 add_executable(keyra_api_sessions_test sessions_test.cpp ../src/sessions.cpp)
 add_executable(keyra_api_routes_test routes_test.cpp ../src/routes.cpp ../src/clock.cpp ../src/validate.cpp
                ../../keyra_ble/src/policy.cpp)
+add_executable(keyra_api_pace_test pace_test.cpp ../src/pace.cpp)
+add_executable(keyra_api_guard_test guard_test.cpp ../src/guard.cpp)
 add_executable(keyra_api_trust_test trust_test.cpp ../src/trust.cpp)
 add_executable(keyra_api_tokens_test tokens_test.cpp ../src/tokens.cpp ../src/validate.cpp)
 add_executable(keyra_api_host_match_test host_match_test.cpp ../src/host_match.cpp)
@@ -33,7 +35,7 @@ foreach(t actions routes target typetext sequence seqfields burn host_os tokens 
   target_include_directories(keyra_api_${t}_test PRIVATE ../include ../../keyra_net/include ../../keyra_ble/include
                              ../../keyra_ble/host_test/stub)
 endforeach()
-foreach(t actions sessions routes trust tokens host_match companion tags records target generator health activity version asset_pack typetext sequence seqfields burn host_os entry_fields)
+foreach(t actions sessions routes pace guard trust tokens host_match companion tags records target generator health activity version asset_pack typetext sequence seqfields burn host_os entry_fields)
   target_include_directories(keyra_api_${t}_test PRIVATE ../src)
   add_test(NAME keyra_api_${t} COMMAND keyra_api_${t}_test)
 endforeach()
