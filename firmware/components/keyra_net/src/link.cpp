@@ -15,6 +15,7 @@ void Link::boot(bool enabled, ApMode mode, int64_t now) {
   up_ = attempting_ = ignoreNextDisconnect_ = false;
   failures_ = 0;
   nextAttemptAt_ = now;
+  heardAt_ = now;
   // Fallback starts dark and lights the AP only if the join doesn't happen in time.
   apOn_ = !(enabled && mode == ApMode::Fallback);
   apDueAt_ = now + kBootGraceMs;
@@ -29,6 +30,7 @@ void Link::configure(bool enabled, ApMode mode, bool rejoin, int64_t now) {
   if (rejoin || !enabled) {
     failures_ = 0;
     nextAttemptAt_ = now;
+    heardAt_ = now;
   }
   enabled_ = enabled;
   mode_ = mode;
@@ -39,6 +41,7 @@ void Link::configure(bool enabled, ApMode mode, bool rejoin, int64_t now) {
 }
 
 void Link::associated(int64_t now) {
+  heardAt_ = now;
   // tick() aborts at attemptAt_ + kAttemptTimeoutMs: that is now + kDhcpTimeoutMs.
   if (attempting_) attemptAt_ = now - (kAttemptTimeoutMs - kDhcpTimeoutMs);
 }
@@ -59,6 +62,7 @@ void Link::disconnected(int64_t now, bool refused) {
   if (up_) {
     up_ = false;
     apDueAt_ = now + kLostGraceMs;
+    heardAt_ = now;
     failed(now, false);  // a link that worked: the password is fine
   } else if (attempting_) {
     attempting_ = false;
@@ -75,6 +79,7 @@ void Link::lostWithoutEvent(int64_t now) {
 
 void Link::failed(int64_t now, bool refused) {
   ++failures_;
+  if (refused) heardAt_ = now;  // turned down: somebody answered
   nextAttemptAt_ = now + retryDelayMs(failures_, refused ? kMaxRefusedRetryMs : kMaxRetryMs);
 }
 
@@ -88,6 +93,11 @@ Link::Plan Link::tick(int64_t now, bool hold) {
     attempting_ = false;
     failed(now, false);
     p.abort = true;
+  }
+  if (!up_ && !attempting_ && !hold && now - heardAt_ >= kSilentRadioMs) {
+    heardAt_ = now;
+    p.restartRadio = true;
+    return p;  // the next join starts on the restarted radio
   }
   if (!up_ && !attempting_ && !hold && now >= nextAttemptAt_) {
     attempting_ = true;

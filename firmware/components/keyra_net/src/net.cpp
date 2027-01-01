@@ -491,6 +491,10 @@ void netTask(void*) {
       g_associated = false;
       esp_wifi_disconnect();
     }
+    if (plan.restartRadio && stations() == 0) {  // not under a phone on Keyra's own Wi-Fi
+      ESP_LOGW(TAG, "no sign of the home network for %lld min; restarting the radio", Link::kSilentRadioMs / 60000);
+      applyAp(g_ap, now);
+    }
     if (plan.connect) {
       pinNode(now);
       const esp_err_t err = esp_wifi_connect();

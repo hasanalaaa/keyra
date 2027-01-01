@@ -36,9 +36,16 @@ class Link {
   // turned the setting on (often via the AP) still sees the result.
   static constexpr int64_t kApOffAfterMs = 15000;
 
+  // No sign of the home network for this long (not found, no answer): the router
+  // may be off, or Keyra's own radio deaf (seen once: no join and no AP on the
+  // air for half an hour while USB worked). Restarting the driver costs the
+  // first case nothing and may end the second.
+  static constexpr int64_t kSilentRadioMs = 10 * 60 * 1000;
+
   struct Plan {
     bool connect = false;  // call esp_wifi_connect() now (the attempt is already counted as started)
     bool abort = false;    // the attempt timed out: call esp_wifi_disconnect()
+    bool restartRadio = false;  // kSilentRadioMs without a sign: restart the Wi-Fi driver (asked once per period)
   };
 
   void boot(bool enabled, ApMode mode, int64_t now);
@@ -74,6 +81,7 @@ class Link {
   bool ignoreNextDisconnect_ = false;
   int failures_ = 0;
   int64_t nextAttemptAt_ = 0;
+  int64_t heardAt_ = 0;  // last sign of the home network, or the last radio restart
   bool apOn_ = true;
   int64_t apDueAt_ = 0;
 };

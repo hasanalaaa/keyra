@@ -33,7 +33,8 @@ All notable changes to Keyra are documented here. The format follows
 ### Added
 
 - **Keyra restarts itself when its network side hangs**, instead of staying off the network with USB typing
-  still working until someone pulls the plug. At most three times in a row, then once an hour.
+  still working until someone pulls the plug. At most three times in a row, then once an hour. When it finds no
+  sign of the home network for ten minutes, it restarts only its Wi-Fi radio.
 - `GET /api/state` says why Keyra last started (`device.restart`, `device.recovered`) and how long ago
   (`device.uptimeSec`).
 

@@ -576,6 +576,12 @@ fault does not make the keyboard come and go all the time
 (`keyra_api/src/guard.hpp`; the count is in RTC memory and ends with the power).
 An update still on probation that hangs is rolled back by such a restart (§14).
 
+A radio that hears nothing leaves every task answering, so it has its own rule:
+with home Wi-Fi on, ten minutes without any sign of the home network (not found,
+no reply; a refused password is a sign) restart the Wi-Fi driver, and again
+every ten minutes, unless a phone is on Keyra's own Wi-Fi (`link.hpp`
+`kSilentRadioMs`). With home Wi-Fi off a dead radio is not noticed.
+
 **Diagnostics** in `GET /api/state` → `device`, without a session: `restart` =
 why the chip last started (`power`, `brownout`, `software`, `crash`, `watchdog`,
 `other`), `recovered` = what the restart above was for (`network`, `wifi`,

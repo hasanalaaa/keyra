@@ -70,6 +70,42 @@ void routerRebootIsRejoinedWithin30s() {
   CHECK_EQ(r.nextAttemptAt() - (t + 100), Link::kMaxRefusedRetryMs);
 }
 
+// Nothing heard for ten minutes: the radio restarts, once per ten minutes, and
+// joining goes on as before. Any answer from the network puts it off.
+void aSilentRadioIsRestarted() {
+  Link l;
+  l.boot(true, ApMode::Always, 0);
+  l.tick(0, false);
+  l.connected(kSec);
+  const int64_t lost = 3600 * kSec;  // an hour of a good link is not silence
+  CHECK(!l.tick(lost - 1, false).restartRadio);
+  l.disconnected(lost);
+  int restarts = 0, joins = 0;
+  int64_t first = 0;
+  for (int64_t t = lost; t < lost + 2 * Link::kSilentRadioMs + 60 * kSec; t += 250) {
+    const Link::Plan p = l.tick(t, false);
+    if (p.restartRadio && ++restarts == 1) first = t;
+    CHECK(!(p.restartRadio && p.connect));  // the restart would cut that join
+    if (p.connect) { ++joins; l.disconnected(t + 3 * kSec); }
+  }
+  CHECK_EQ(restarts, 2);
+  CHECK(first >= lost + Link::kSilentRadioMs && first < lost + Link::kSilentRadioMs + 40 * kSec);
+  CHECK(joins > 30);
+
+  Link r;  // a refused password and a missing DHCP answer both prove the radio works
+  r.boot(true, ApMode::Always, 0);
+  for (int64_t t = 0; t < 3 * Link::kSilentRadioMs; t += 250) {
+    const Link::Plan p = r.tick(t, false);
+    CHECK(!p.restartRadio);
+    if (p.connect && t < Link::kSilentRadioMs) r.disconnected(t + 100, true);
+    else if (p.connect) r.associated(t + 100);
+  }
+
+  Link off;
+  off.boot(false, ApMode::Always, 0);
+  CHECK(!off.tick(10 * Link::kSilentRadioMs, false).restartRadio);
+}
+
 void disabledNeverJoinsAndKeepsApOn() {
   Link l;
   l.boot(false, ApMode::Fallback, 0);
@@ -268,6 +304,7 @@ int main() {
   backoffDoublesFrom2sToItsCap();
   routerRebootIsRejoinedWithin30s();
   dhcpGetsItsOwnTimeAfterAssociation();
+  aSilentRadioIsRestarted();
   disabledNeverJoinsAndKeepsApOn();
   retriesFollowTheScheduleAndResetOnSuccess();
   attemptTimeoutAbortsOnceAndLateEventIsNotDoubleCounted();
