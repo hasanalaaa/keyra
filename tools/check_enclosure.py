@@ -43,6 +43,23 @@ def main():
             raise ValueError("ring no longer identical to the reference")
         count, spans = check_mesh(data)
         print(name, count, "triangles, XYZ spans (mm)", spans)
+    check_air()
+
+
+def check_air():
+    """Keyra Air's print files must come from the sources beside them (air/keyra_air.py writes build.json)."""
+    air = ROOT / "air"
+    build = json.loads((air / "build.json").read_text())
+    for name, digest in build["sources"].items():
+        if sha256((air / name).read_bytes()).hexdigest() != digest:
+            raise ValueError(f"{name} changed: run hardware/enclosure/air/keyra_air.py again")
+    if {p.stem for p in (air / "stl").glob("*.stl")} != set(build["parts_mm"]):
+        raise ValueError("Keyra Air: unexpected STL set")
+    for name, size in build["parts_mm"].items():
+        count, spans = check_mesh((air / "stl" / (name + ".stl")).read_bytes())
+        if any(abs(a - b) > 0.05 for a, b in zip(spans, size)):
+            raise ValueError(f"Keyra Air {name}: {spans} mm, expected {size}")
+        print("Air", name, count, "triangles, XYZ spans (mm)", spans)
 
 
 if __name__ == "__main__":

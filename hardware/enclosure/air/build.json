@@ -1,0 +1,53 @@
+{
+ "sources": {
+  "keyra_air.py": "2d8a59ca7bf9151bddbc2eb13ec4118834f7d91057e819ad0f38c7b930cee588",
+  "../Keyra.scad": "66f12fcfdacca9758a709593e4ed44704cc14f7a2fc7753ced7a6ca7808eb6ac"
+ },
+ "parts_mm": {
+  "Base_Cable": [
+   32.64,
+   74.2,
+   10.6
+  ],
+  "Base_Dongle": [
+   32.64,
+   87.63,
+   10.6
+  ],
+  "Button": [
+   18.0,
+   18.0,
+   10.49
+  ],
+  "Link": [
+   23.4,
+   34.62,
+   3.65
+  ],
+  "Link_Firm": [
+   23.4,
+   34.62,
+   3.65
+  ],
+  "Link_Light": [
+   23.4,
+   34.62,
+   3.65
+  ],
+  "Mechanism": [
+   30.22,
+   39.12,
+   5.8
+  ],
+  "Top_Cable": [
+   32.64,
+   74.2,
+   12.5
+  ],
+  "Top_Dongle": [
+   32.64,
+   87.63,
+   12.5
+  ]
+ }
+}

@@ -13,6 +13,9 @@ Designed by the project owner (revision "Keyra Refined", 2026-10-15). It is **no
 ESP32-S3-DevKitC-1, whose buttons sit beside Micro-USB connectors: check your board against
 [Measurements.md](Measurements.md) before printing.
 
+**New: [Keyra Air](air/README.md)**, the same case with air vents and a button that moves straight down without
+tipping. It reuses this case's measurements and light ring, and has not been printed yet.
+
 ## Two versions
 
 | | Cable | Dongle |

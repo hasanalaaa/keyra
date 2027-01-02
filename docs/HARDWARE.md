@@ -194,9 +194,11 @@ The **release profile** (`sdkconfig.release`) leaves the CDC interface out. The 
 enumerates as a plain keyboard, logging is off, and the hook does not exist. To
 re-flash a release build, use the BOOT-button method above.
 
-## Enclosure ideas
+## Enclosure
 
-There is no official enclosure yet. Ideas, roughly from easiest to most involved:
+For the YD-ESP32-S3 there is a printable case: [hardware/enclosure](../hardware/enclosure/README.md), and a newer
+vented version that has not been printed yet, [Keyra Air](../hardware/enclosure/air/README.md). For other boards,
+ideas roughly from easiest to most involved:
 
 - **Bare board.** Perfectly usable, and the BOOT button is already accessible.
 - **Sleeve or case for the DevKitC-1** (3D printed or off the shelf) with two openings: one for the USB port, one over the BOOT button. The button is tiny, so print a short plunger or use a rubber cap that presses it.
