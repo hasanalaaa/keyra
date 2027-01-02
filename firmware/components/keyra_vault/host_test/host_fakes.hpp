@@ -32,6 +32,10 @@ class MemStorage : public Storage {
   int failAfter = -1;
   // Like failAfter, but models LittleFS LFS_ERR_NOSPC / VFS ENOSPC.
   int noSpaceAfter = -1;
+  // The flash still reads but takes no write, rename, remove or format any more.
+  bool readOnly = false;
+  // Reading this path fails (an I/O error, not a missing file).
+  std::string failRead;
 
   void reboot() {
     dead = false;
@@ -58,14 +62,34 @@ class MemStorage : public Storage {
 class MemCounter : public Counter {
  public:
   uint32_t value = 0;
+  bool moved = false;
+  bool damaged = false;
   bool failStore = false;
+  const PowerRail* rail = nullptr;  // NVS is on the same flash chip
   bool load(uint32_t& v) override {
     v = value;
     return true;
   }
   bool store(uint32_t v) override {
-    if (failStore) return false;
+    if (failStore || (rail && rail->dead)) return false;
     value = v;
+    return true;
+  }
+  bool loadMoved(bool& m) override {
+    m = moved;
+    return true;
+  }
+  bool storeMoved() override {
+    if (failStore || (rail && rail->dead)) return false;
+    return moved = true;
+  }
+  bool loadDamaged(bool& d) override {
+    d = damaged;
+    return true;
+  }
+  bool storeDamaged(bool d) override {
+    if (failStore || (rail && rail->dead)) return false;
+    damaged = d;
     return true;
   }
 };
@@ -79,6 +103,7 @@ class FakeClock : public Clock {
 class OpenSslCrypto : public Crypto {
  public:
   int pbkdf2Calls = 0;
+  bool rawPieces = false;  // gcmStream without WholeBlocks, as 0.3.3 to 0.4.7 wrote backups
   std::function<void()> onPbkdf2;  // observe state at the moment the KDF starts
 
   bool random(uint8_t* out, size_t n) override;
@@ -88,7 +113,9 @@ class OpenSslCrypto : public Crypto {
                const uint8_t* in, size_t n, uint8_t* out) override;
   Open gcmOpen(const uint8_t key[32], const uint8_t iv[12], const uint8_t* aad, size_t aadLen,
                const uint8_t* in, size_t n, uint8_t* out) override;
+  // Behaves like the chip's driver, not like OpenSSL (host_fakes.cpp).
   std::unique_ptr<Aead> gcmStream(const uint8_t key[32], const uint8_t iv[12], bool encrypt) override;
+  bool aesBlock(const uint8_t key[32], const uint8_t in[16], uint8_t out[16]) override;
   bool hmac(Hash h, const uint8_t* key, size_t keyLen, const uint8_t* msg, size_t msgLen,
             uint8_t* out, size_t* outLen) override;
 };
@@ -103,6 +130,8 @@ HeapStats heapStats();
 // The storage behind the free functions (host_platform.cpp), for injecting failures.
 MemStorage& hostStorage();
 extern size_t largestAlloc;  // biggest single mem::alloc so far; tests reset it
+extern size_t failAllocOf;  // mem::alloc of exactly this size fails; 0 = none
 void failNextWrite();  // the next write, rename or remove fails once
+std::vector<uint8_t>* hostFile(const std::string& path);  // its bytes, to damage; null when there is none
 
 }  // namespace keyra::vault::test

@@ -1,6 +1,7 @@
 // Auto-type sequences (SPEC §10.4) end to end on the host: parsed with the
 // vault's grammar, run through the real typing engine over a fake keyboard
 // link, and armed again by the actions machine at every {PRESS}.
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -68,10 +69,21 @@ class EngineKeys : public api::seqrun::Keys {
   hid::Typer typer;
   hid::Options opt;
   uint32_t waited = 0;
+  std::function<Code()> mayGoOn = [] { return Code::Typed; };  // HidKeys asks Machine::mayGoOn
+  std::function<void()> onDelay = [] {};
   bool typeable(const std::string& t) override { return hid::typeable(t.c_str(), opt.layout); }
-  Code text(const std::string& t) override { return fromHid(typer.type(link, t.c_str(), opt)); }
-  Code key(uint8_t k) override { return fromHid(typer.tap(link, k, opt)); }
-  void delayMs(uint32_t ms) override { waited += ms; }
+  Code text(const std::string& t) override {
+    const Code c = mayGoOn();
+    return c == Code::Typed ? fromHid(typer.type(link, t.c_str(), opt)) : c;
+  }
+  Code key(uint8_t k) override {
+    const Code c = mayGoOn();
+    return c == Code::Typed ? fromHid(typer.tap(link, k, opt)) : c;
+  }
+  void delayMs(uint32_t ms) override {
+    waited += ms;
+    onDelay();
+  }
 };
 
 std::shared_ptr<actions::SeqJob> job(const char* src) {
@@ -283,9 +295,66 @@ void endedOwnerGetsNoNextPart() {
   CHECK(m.pending() && m.pending()->req.part == 1);
 }
 
+actions::TypeRequest usbSequence(const char* src) {
+  actions::TypeRequest r{9, "Bank", actions::What::Sequence, false, {}, nullptr, job(src), 0};
+  r.target.kind = api::Target::Kind::Usb;
+  return r;
+}
+
+// Every part goes to the computer the sequence started on. Another one (or the
+// same, plugged in again) while a part is typed ends it: no next part waits.
+void sequenceStaysOnItsComputer() {
+  for (const bool pluggedWhenArmed : {true, false}) {
+    actions::Machine m([] { return g_now; });
+    m.setUsbMounted(pluggedWhenArmed);
+    m.arm(usbSequence("a{PRESS}b"), "s");
+    m.setUsbMounted(true);  // armed with nothing plugged in: bound by the first press
+    actions::Decision d = m.onButton(actions::Button::Short, true, g_now);
+    CHECK(d.effect == actions::Effect::Run && m.mayGoOn(d.run) == Code::Typed);
+    m.setUsbMounted(false);
+    m.setUsbMounted(true);  // swapped just as the last key of the part went out
+    m.typingFinished(d.run, Code::Typed);
+    CHECK(!m.pending().has_value());
+    CHECK(m.last() && m.last()->code == Code::HostChanged);
+    CHECK(m.onButton(actions::Button::Short, true, g_now).effect == actions::Effect::Blink);
+
+    // The next sequence is free of it.
+    m.arm(usbSequence("a{PRESS}b"), "s");
+    d = m.onButton(actions::Button::Short, true, g_now);
+    m.typingFinished(d.run, Code::Typed);
+    CHECK(m.pending() && m.pending()->req.part == 1);
+  }
+}
+
+// A lock, or another computer, in the middle of a part: nothing after it is typed.
+void partStopsAtALockOrAnotherComputer() {
+  const auto s = usbSequence("{USERNAME}{TAB}{DELAY 1000}{PASSWORD}{ENTER}");
+  for (const bool lock : {true, false}) {
+    actions::Machine m([] { return g_now; });
+    m.setUsbMounted(true);
+    m.arm(s, "s");
+    actions::Decision d = m.onButton(actions::Button::Short, true, g_now);
+    EngineKeys k;
+    k.mayGoOn = [&] { return m.mayGoOn(d.run); };
+    k.onDelay = [&] {
+      if (lock) return m.dropSessionItems();
+      m.setUsbMounted(false);
+      m.setUsbMounted(true);
+    };
+    const Code c = api::seqrun::runPart(*d.run.seq, 0, fields(), k);
+    CHECK(c == (lock ? Code::Cancelled : Code::HostChanged));
+    CHECK_EQ(k.link.presses(), size_t{4});  // a n n Tab
+    CHECK(k.link.released());
+    m.typingFinished(d.run, c);
+    CHECK(m.last() && m.last()->code == c);
+  }
+}
+
 }  // namespace
 
 int main() {
+  sequenceStaysOnItsComputer();
+  partStopsAtALockOrAnotherComputer();
   typesAPart();
   literalTextIsMaskedAndTyped();
   unsupportedTypesNothing();

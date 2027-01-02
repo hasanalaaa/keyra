@@ -12,11 +12,56 @@ uint32_t fromV4Mapped(const uint8_t a[16]) {
   return ipv4(a[12], a[13], a[14], a[15]);
 }
 
-Via classify(uint32_t localIp) { return localIp == kApIp ? Via::Ap : Via::Home; }
+Via classify(uint32_t localIp, uint32_t apIp) { return localIp == apIp ? Via::Ap : Via::Home; }
 
-bool apOwnsAddress(bool apOn, uint32_t homeIp) { return apOn && homeIp != kApIp; }
+bool apOwnsAddress(bool apOn, uint32_t homeIp, uint32_t apIp) { return apOn && homeIp != apIp; }
 
-bool inApSubnet(uint32_t ip) { return (ip & kApMask) == (kApIp & kApMask) && ip != kApIp; }
+bool inApSubnet(uint32_t ip, uint32_t apIp) { return (ip & kApMask) == (apIp & kApMask) && ip != apIp; }
+
+namespace {
+
+// Whether an AP at `apIp` would hide part of what Keyra needs on `home`. Two
+// subnets share addresses exactly when they agree on the shorter of their masks.
+bool hides(uint32_t apIp, const HomeNet& home) {
+  if (home.ip == 0) return false;
+  if (((apIp ^ home.ip) & kApMask & home.mask) == 0) return true;
+  for (const uint32_t dns : home.dns) {
+    if (dns != 0 && ((apIp ^ dns) & kApMask) == 0) return true;
+  }
+  return false;
+}
+
+}  // namespace
+
+void ApAddress::homeIs(const HomeNet& home) {
+  // One from each private block (RFC 1918), so a home network as wide as a whole
+  // block leaves two of them.
+  static constexpr uint32_t kCandidates[] = {kApIp, ipv4(192, 168, 74, 1), ipv4(172, 29, 74, 1), ipv4(10, 74, 74, 1)};
+  home_ = home;
+  wanted_ = ip_;  // nothing fits (a mask of 0): stay
+  for (const uint32_t c : kCandidates) {
+    if (hides(c, home)) continue;
+    wanted_ = c;
+    break;
+  }
+}
+
+uint32_t ApAddress::due(int phones, bool homeUp, int64_t now) {
+  if (!pending()) return 0;
+  // With the home link down, or only the default to go back to, nothing is broken
+  // meanwhile: no phone is dropped for that.
+  if (phones == 0 || !homeUp || !hides(ip_, home_)) {
+    waitingSince_ = -1;
+    return phones == 0 ? wanted_ : 0;
+  }
+  if (waitingSince_ < 0) waitingSince_ = now;
+  return now - waitingSince_ >= kPhonesGraceMs ? wanted_ : 0;
+}
+
+void ApAddress::moved(uint32_t ip) {
+  ip_ = ip;
+  waitingSince_ = -1;
+}
 
 std::string toString(uint32_t ip) {
   char buf[16];

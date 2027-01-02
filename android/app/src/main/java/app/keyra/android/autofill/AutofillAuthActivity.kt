@@ -51,14 +51,17 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import app.keyra.android.Keyra
 import app.keyra.android.R
+import app.keyra.android.api.ApiException
 import app.keyra.android.api.Entry
 import app.keyra.android.api.What
 import app.keyra.android.match.Target
+import app.keyra.android.match.stillValid
 import app.keyra.android.store.appStore
 import app.keyra.android.ui.Contour
 import app.keyra.android.ui.KeyraTheme
 import app.keyra.android.ui.MainActivity
 import app.keyra.android.ui.RowDivider
+import app.keyra.android.ui.armOrWithdraw
 import app.keyra.android.ui.groupShape
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -96,6 +99,7 @@ class AutofillAuthActivity : ComponentActivity() {
                 var message by remember { mutableStateOf(problem) }
                 var entries by remember { mutableStateOf<List<Entry>?>(null) }
                 var arming by remember { mutableStateOf(false) }
+                var forgotten by remember { mutableStateOf(false) }
                 var query by remember { mutableStateOf("") }
                 var rememberChoice by remember { mutableStateOf(false) }
                 var chosen by remember { mutableStateOf(direct) }
@@ -107,12 +111,16 @@ class AutofillAuthActivity : ComponentActivity() {
                     arming = true
                     message = getString(R.string.arming)
                     try {
-                        withContext(Dispatchers.IO) { api.type(e.id, what, phone) }
+                        armOrWithdraw(api) { api.type(e.id, what, phone) }
                         Toast.makeText(applicationContext, getString(R.string.af_armed, e.title), Toast.LENGTH_LONG).show()
                         finish()
                     } catch (err: Exception) {
-                        message = Keyra.message(this@AutofillAuthActivity, err)
+                        // not_found names the login or this phone: one Keyra forgot must be paired again.
+                        forgotten = err is ApiException && err.code == "not_found" &&
+                            runCatching { withContext(Dispatchers.IO) { api.targets() } }.getOrNull()?.let { stillValid(phone, it.bonds) == null } == true
+                        message = if (forgotten) getString(R.string.af_no_phone) else Keyra.message(this@AutofillAuthActivity, err)
                         arming = false
+                        chosen = null // so choosing the same login again asks again
                     }
                 }
                 LaunchedEffect(Unit) {
@@ -136,7 +144,7 @@ class AutofillAuthActivity : ComponentActivity() {
                         }
                         if (arming) CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally).size(28.dp), strokeWidth = 2.dp)
                         message?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
-                        if (phone == null && api != null) {
+                        if ((phone == null || forgotten) && api != null) {
                             Button(
                                 onClick = {
                                     startActivity(Intent(this@AutofillAuthActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

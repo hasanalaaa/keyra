@@ -4,8 +4,10 @@
 #include <openssl/hmac.h>
 #include <openssl/rand.h>
 
+#include <algorithm>
 #include <memory>
-#include <climits>
+
+#include "core/gcm_blocks.hpp"
 
 namespace keyra::vault::test {
 
@@ -19,6 +21,7 @@ bool MemStorage::step() {
     return false;
   }
   if (crash > 0) --crash;
+  if (readOnly) return false;
   if (failAfter == 0) {
     failAfter = -1;
     return false;
@@ -34,7 +37,7 @@ bool MemStorage::step() {
 }
 
 Storage::Read MemStorage::read(const std::string& path, std::vector<uint8_t>& out) {
-  if (off()) return Read::Error;
+  if (off() || (!failRead.empty() && path == failRead)) return Read::Error;
   auto it = files.find(path);
   if (it == files.end()) return Read::NotFound;
   out = it->second;
@@ -81,6 +84,7 @@ bool MemStorage::list(const std::string& dir, std::vector<std::string>& names) {
 bool MemStorage::format() {
   if (!step()) return false;
   files.clear();
+  mountOk = true;  // as on the device: a fresh filesystem, whatever was there
   return true;
 }
 
@@ -97,49 +101,96 @@ bool OpenSslCrypto::pbkdf2Sha256(const std::string& pass, const uint8_t* salt, s
 namespace {
 using Ctx = std::unique_ptr<EVP_CIPHER_CTX, decltype(&EVP_CIPHER_CTX_free)>;
 
-class OpenSslAead final : public Crypto::Aead {
+// Like the chip's driver (esp_aes_gcm_update): every call starts a new key stream block and pads its last
+// block in the seal's hash. Standard GCM only when every piece but the last is whole blocks.
+class ChipAead final : public Crypto::Aead {
  public:
-  OpenSslAead(const uint8_t key[32], const uint8_t iv[12], bool encrypt)
-      : ctx_(EVP_CIPHER_CTX_new(), EVP_CIPHER_CTX_free), encrypt_(encrypt) {
-    ok_ = ctx_ && (encrypt ? EVP_EncryptInit_ex(ctx_.get(), EVP_aes_256_gcm(), nullptr, key, iv)
-                           : EVP_DecryptInit_ex(ctx_.get(), EVP_aes_256_gcm(), nullptr, key, iv)) == 1;
+  ChipAead(const uint8_t key[32], const uint8_t iv[12], bool encrypt)
+      : aes_(EVP_CIPHER_CTX_new(), EVP_CIPHER_CTX_free), encrypt_(encrypt) {
+    ok_ = aes_ && EVP_EncryptInit_ex(aes_.get(), EVP_aes_256_ecb(), nullptr, key, nullptr) == 1;
+    const uint8_t zero[16] = {};
+    uint8_t h[16];
+    block(zero, h);
+    for (int i = 0; i < 16; ++i) (i < 8 ? h_.hi : h_.lo) = (i < 8 ? h_.hi : h_.lo) << 8 | h[i];
+    std::copy_n(iv, 12, counter_);
+    counter_[15] = 1;
+    block(counter_, j0_);
   }
   bool ok() const { return ok_; }
   bool update(const uint8_t* in, size_t n, uint8_t* out, size_t& produced) override {
-    int len = 0;
-    produced = 0;
-    if (!ok_ || n > INT_MAX || (n && (encrypt_ ? EVP_EncryptUpdate(ctx_.get(), out, &len, in, int(n))
-                                                  : EVP_DecryptUpdate(ctx_.get(), out, &len, in, int(n))) != 1))
-      return false;
-    produced = size_t(len);
-    return true;
+    for (size_t i = 0; i < n; i += 16) {
+      uint8_t stream[16], cipher[16] = {};
+      for (int b = 15; b > 11 && ++counter_[b] == 0; --b) {}
+      block(counter_, stream);
+      for (size_t k = i; k < std::min(n, i + 16); ++k) {
+        const uint8_t c = encrypt_ ? uint8_t(in[k] ^ stream[k - i]) : in[k];
+        out[k] = in[k] ^ stream[k - i];
+        cipher[k - i] = c;
+      }
+      hash(cipher);
+    }
+    length_ += n;
+    produced = n;
+    return ok_;
   }
-  bool finish(uint8_t out[16], size_t& produced, uint8_t tag[16]) override {
-    int len = 0;
+  bool finish(uint8_t[16], size_t& produced, uint8_t tag[16]) override {
     produced = 0;
-    if (!ok_ || !encrypt_ || EVP_EncryptFinal_ex(ctx_.get(), out, &len) != 1) return false;
-    produced = size_t(len);
-    return EVP_CIPHER_CTX_ctrl(ctx_.get(), EVP_CTRL_GCM_GET_TAG, 16, tag) == 1;
+    seal(tag);
+    return ok_ && encrypt_;
   }
-  Crypto::Open verify(const uint8_t tag[16], uint8_t out[16], size_t& produced) override {
-    int len = 0;
+  Crypto::Open verify(const uint8_t tag[16], uint8_t[16], size_t& produced) override {
+    uint8_t mine[16];
     produced = 0;
-    if (!ok_ || encrypt_ || EVP_CIPHER_CTX_ctrl(ctx_.get(), EVP_CTRL_GCM_SET_TAG, 16,
-                                                 const_cast<uint8_t*>(tag)) != 1) return Crypto::Open::Error;
-    if (EVP_DecryptFinal_ex(ctx_.get(), out, &len) != 1) return Crypto::Open::AuthFailed;
-    produced = size_t(len);
-    return Crypto::Open::Ok;
+    seal(mine);
+    return std::equal(mine, mine + 16, tag) ? Crypto::Open::Ok : Crypto::Open::AuthFailed;
   }
+
  private:
-  Ctx ctx_;
-  bool encrypt_ = false, ok_ = false;
+  struct U128 {
+    uint64_t hi = 0, lo = 0;
+  };
+  void block(const uint8_t in[16], uint8_t out[16]) {
+    int len = 0;
+    ok_ = ok_ && EVP_EncryptUpdate(aes_.get(), out, &len, in, 16) == 1 && len == 16;
+  }
+  void seal(uint8_t tag[16]) {
+    uint8_t lengths[16] = {};
+    for (int i = 0; i < 8; ++i) lengths[15 - i] = uint8_t(length_ * 8 >> (8 * i));
+    hash(lengths);
+    for (int i = 0; i < 16; ++i) tag[i] = uint8_t((i < 8 ? hash_.hi : hash_.lo) >> (56 - 8 * (i % 8))) ^ j0_[i];
+  }
+  void hash(const uint8_t in[16]) {
+    for (int i = 0; i < 16; ++i) (i < 8 ? hash_.hi : hash_.lo) ^= uint64_t(in[i]) << (56 - 8 * (i % 8));
+    U128 z, v = h_;
+    for (int i = 0; i < 128; ++i) {
+      if ((i < 64 ? hash_.hi : hash_.lo) >> (63 - i % 64) & 1) z.hi ^= v.hi, z.lo ^= v.lo;
+      const bool carry = v.lo & 1;
+      v.lo = v.lo >> 1 | v.hi << 63;
+      v.hi = v.hi >> 1 ^ (carry ? 0xE1ull << 56 : 0);
+    }
+    hash_ = z;
+  }
+  Ctx aes_;
+  bool encrypt_, ok_ = false;
+  U128 h_, hash_;
+  uint8_t j0_[16] = {}, counter_[16] = {};
+  uint64_t length_ = 0;
 };
 }
 
 std::unique_ptr<Crypto::Aead> OpenSslCrypto::gcmStream(const uint8_t key[32], const uint8_t iv[12],
                                                        bool encrypt) {
-  auto op = std::make_unique<OpenSslAead>(key, iv, encrypt);
-  return op->ok() ? std::move(op) : nullptr;
+  auto op = std::make_unique<ChipAead>(key, iv, encrypt);
+  if (!op->ok()) return nullptr;
+  if (rawPieces) return op;
+  return std::make_unique<WholeBlocks>(std::move(op));
+}
+
+bool OpenSslCrypto::aesBlock(const uint8_t key[32], const uint8_t in[16], uint8_t out[16]) {
+  Ctx ctx(EVP_CIPHER_CTX_new(), EVP_CIPHER_CTX_free);
+  int len = 0;
+  return ctx && EVP_EncryptInit_ex(ctx.get(), EVP_aes_256_ecb(), nullptr, key, nullptr) == 1 &&
+         EVP_CIPHER_CTX_set_padding(ctx.get(), 0) == 1 && EVP_EncryptUpdate(ctx.get(), out, &len, in, 16) == 1 && len == 16;
 }
 
 bool OpenSslCrypto::gcmSeal(const uint8_t key[32], const uint8_t iv[12], const uint8_t* aad,

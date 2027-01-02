@@ -140,6 +140,25 @@ void rejoinResetsBackoffAndIgnoresTheOldLinksDisconnect() {
   CHECK(l.up());
 }
 
+// A link that vanished without an event, and the event never came: the next
+// link's own loss must still count, or nothing rejoins until a later check.
+void aLossIsNotMistakenForAnOldLinksEvent() {
+  Link l;
+  l.boot(true, ApMode::Always, 0);
+  l.tick(0, false);
+  l.connected(kSec);
+  l.lostWithoutEvent(60 * kSec);
+  CHECK(l.tick(62 * kSec, false).connect);
+  l.connected(64 * kSec);
+  l.disconnected(600 * kSec);
+  CHECK(!l.up());
+  CHECK_EQ(l.nextAttemptAt(), 602 * kSec);
+  CHECK(l.tick(602 * kSec, false).connect);
+  l.disconnected(603 * kSec);  // the router is still rebooting: heard at once, not at the 30 s limit
+  CHECK(!l.attempting());
+  CHECK_EQ(l.failures(), 2);
+}
+
 void disablingDropsTheLink() {
   Link l;
   l.boot(true, ApMode::Fallback, 0);
@@ -273,6 +292,7 @@ int main() {
   attemptTimeoutAbortsOnceAndLateEventIsNotDoubleCounted();
   scanHoldsNewAttemptsBack();
   rejoinResetsBackoffAndIgnoresTheOldLinksDisconnect();
+  aLossIsNotMistakenForAnOldLinksEvent();
   disablingDropsTheLink();
   alwaysModeKeepsTheApOn();
   fallbackAtBootComesUpAfter30sWithoutHome();

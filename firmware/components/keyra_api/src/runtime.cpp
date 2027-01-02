@@ -88,21 +88,38 @@ Code typeOne(const std::string& text, const hid::Options& o) {
   return fromHid(hid::typeText(text.c_str(), o), o);
 }
 
-// Sequences type through the same engine: every call releases all keys.
+bool bleReadyFor(const BtAddr& addr) { return hid::bleConnected() && ble::linked() == addr; }
+
+// The keyboard of one job; every call releases all keys. Each key or text goes
+// out only while the job may go on: Keyra is still unlocked and the computer
+// is the one it started on. Otherwise the rest is typed nowhere (SPEC §10.4).
 class HidKeys final : public seqrun::Keys {
  public:
-  explicit HidKeys(const hid::Options& o) : o_(o) {}
+  HidKeys(const actions::TypeRequest& job, const hid::Options& o) : job_(job), o_(o) {}
   bool typeable(const std::string& t) override { return hid::typeable(t, o_); }
-  Code text(const std::string& t) override { return typeOne(t, o_); }
-  Code key(uint8_t k) override { return fromHid(hid::tapKey(k, o_), o_); }
+  Code text(const std::string& t) override {
+    const Code c = mayGoOn();
+    return c == Code::Typed ? typeOne(t, o_) : c;
+  }
+  Code key(uint8_t k) override {
+    const Code c = mayGoOn();
+    return c == Code::Typed ? fromHid(hid::tapKey(k, o_), o_) : c;
+  }
   void delayMs(uint32_t ms) override { vTaskDelay(pdMS_TO_TICKS(ms)); }
+  // Typed, or why not: another computer (NoHost, HostChanged) before a lock (Cancelled).
+  Code mayGoOn() const {
+    if (job_.target.kind == Kind::Ble && !bleReadyFor(job_.target.addr)) return Code::NoHost;
+    const Code c = machine().mayGoOn(job_);
+    return c == Code::Typed && !vault::unlocked() ? Code::Cancelled : c;
+  }
 
  private:
+  const actions::TypeRequest& job_;
   const hid::Options& o_;
 };
 
 // checkOnly: the whole sequence is checked and nothing is typed.
-Code runSequence(const actions::TypeRequest& job, const vault::Entry& e, const hid::Options& o, bool checkOnly) {
+Code runSequence(const actions::TypeRequest& job, const vault::Entry& e, HidKeys& keys, bool checkOnly) {
   seqrun::Fields f;  // wiped on every return
   f.username = e.username;
   f.password = e.password;
@@ -113,30 +130,27 @@ Code runSequence(const actions::TypeRequest& job, const vault::Entry& e, const h
     std::memset(code, 0, sizeof code);
     if (!ok) return Code::Failed;
   }
-  HidKeys keys(o);
   if (checkOnly) return seqrun::checkAll(*job.seq, f, keys);
   Code c = job.part == 0 ? seqrun::checkAll(*job.seq, f, keys) : Code::Typed;
   if (c == Code::Typed) c = seqrun::runPart(*job.seq, job.part, f, keys);
   return c;
 }
 
-bool bleReadyFor(const BtAddr& addr) { return hid::bleConnected() && ble::linked() == addr; }
-
 // Free text (SPEC §9.2), optionally twice with Tab/Enter between (confirm fields).
-Code typeFree(const actions::FreeText& t, const hid::Options& o) {
-  Code c = typeOne(t.text, o);
+Code typeFree(const actions::FreeText& t, HidKeys& keys) {
+  Code c = keys.text(t.text);
   if (c == Code::Typed && t.twice) {
-    c = fromHid(hid::tapKey(t.enterBetween ? hid::KEY_ENTER : hid::KEY_TAB, o), o);
-    if (c == Code::Typed) c = typeOne(t.text, o);
+    c = keys.key(t.enterBetween ? hid::KEY_ENTER : hid::KEY_TAB);
+    if (c == Code::Typed) c = keys.text(t.text);
   }
   return c;
 }
 
-Code typeJob(const actions::TypeRequest& job, const settings::Settings& s, const hid::Options& o) {
+Code typeJob(const actions::TypeRequest& job, const settings::Settings& s, const hid::Options& o, HidKeys& keys) {
   if (job.what == What::Test)
     return typeOne(hid::typeable(kTestString, o) ? kTestString : kTestStringArabic, o);
   if (job.what == What::Probe) return fromHid(hid::typeProbe(o), o);
-  if (job.what == What::Text) return job.text ? typeFree(*job.text, o) : Code::Failed;
+  if (job.what == What::Text) return job.text ? typeFree(*job.text, keys) : Code::Failed;
 
   vault::Entry e;
   if (vault::get(job.id, e) != vault::Status::Ok) return Code::Failed;
@@ -152,38 +166,39 @@ Code typeJob(const actions::TypeRequest& job, const settings::Settings& s, const
     return t.empty() ? Code::Failed : hid::typeable(t, o) ? Code::Typed : Code::UnsupportedChar;
   };
   auto check = [&]() -> Code {
+    if (const Code c = keys.mayGoOn(); c != Code::Typed) return c;
     switch (job.what) {
       case What::Password: return ready(e.password);
       case What::Both: {
         const Code u = ready(e.username);
         return u == Code::Typed ? ready(e.password) : u;
       }
-      case What::Sequence: return job.seq ? runSequence(job, e, o, true) : Code::Failed;
+      case What::Sequence: return job.seq ? runSequence(job, e, keys, true) : Code::Failed;
       default: return Code::Typed;
     }
   };
   auto type = [&]() -> Code {
     Code c = Code::Failed;
     switch (job.what) {
-      case What::Username: c = typeOne(e.username, o); break;
-      case What::Password: c = typeOne(e.password, o); break;
+      case What::Username: c = keys.text(e.username); break;
+      case What::Password: c = keys.text(e.password); break;
       case What::Both:
         if (!hid::typeable(e.username, o) || !hid::typeable(e.password, o)) {
           c = Code::UnsupportedChar;
           break;
         }
-        c = typeOne(e.username, o);
+        c = keys.text(e.username);
         if (c == Code::Typed)
-          c = fromHid(hid::tapKey(s.bothSeparator == settings::Separator::Enter ? hid::KEY_ENTER : hid::KEY_TAB, o), o);
-        if (c == Code::Typed) c = typeOne(e.password, o);
+          c = keys.key(s.bothSeparator == settings::Separator::Enter ? hid::KEY_ENTER : hid::KEY_TAB);
+        if (c == Code::Typed) c = keys.text(e.password);
         break;
       case What::Totp: {
         char code[11] = {};
-        if (timeValid() && totp::code(e.totp, unixMs() / 1000, code, nullptr, nullptr)) c = typeOne(code, o);
+        if (timeValid() && totp::code(e.totp, unixMs() / 1000, code, nullptr, nullptr)) c = keys.text(code);
         std::memset(code, 0, sizeof code);
         break;
       }
-      case What::Sequence: c = job.seq ? runSequence(job, e, o, false) : Code::Failed; break;
+      case What::Sequence: c = job.seq ? runSequence(job, e, keys, false) : Code::Failed; break;
       case What::Test:
       case What::Text:
       case What::Probe: break;
@@ -200,7 +215,7 @@ Code typeJob(const actions::TypeRequest& job, const settings::Settings& s, const
     ESP_LOGI(TAG, "entry deleted: its last allowed use is being typed");
     activity::log(activity::Kind::EntryBurned, job.id, title);
   }
-  if (c == Code::Typed && job.submit) c = fromHid(hid::tapKey(hid::KEY_ENTER, o), o);
+  if (c == Code::Typed && job.submit) c = keys.key(hid::KEY_ENTER);
   // lastUsed only; a counted typing recorded it with the use.
   if (c == Code::Typed && !counted.used && vault::touch(job.id, now, false, nullptr) != vault::Status::Ok)
     ESP_LOGW(TAG, "could not record the last use");
@@ -234,9 +249,11 @@ Code runJob(const actions::TypeRequest& job) {
     const Code c = fromHid(hid::tapChord(hid::MOD_LEFT_CTRL, hid::KEY_SPACE, o), o);
     if (c != Code::Typed) return c;
   }
-  Code c = typeJob(job, s, o);
-  // Back to the user's language even when typing failed partway.
-  if (toggle) {
+  HidKeys keys(job, o);
+  Code c = typeJob(job, s, o, keys);
+  // Back to the user's language even when typing failed partway or Keyra
+  // locked, but never on another computer.
+  if (const Code now = keys.mayGoOn(); toggle && (now == Code::Typed || now == Code::Cancelled)) {
     const Code back = fromHid(hid::tapChord(hid::MOD_LEFT_CTRL, hid::KEY_SPACE, o), o);
     if (c == Code::Typed) c = back;
   }
@@ -279,7 +296,10 @@ void onButton(io::Button b, int64_t pressedAt) {
   // A press that waited in the queue through a commit, or was made before the
   // website asked, is not a touch either (the gate checks the latter).
   // A long press can always lock: fido::press() passes on one it does not keep.
-  if (fido::awaitingTouch() &&
+  // While locked nothing can be signed: the short press that lets a browser in
+  // goes to the browser.
+  const bool ours = b == io::Button::Short && machine().comesBeforeFido(vault::unlocked());
+  if (!ours && fido::awaitingTouch() &&
       (machine().pressedBeforeCommitEnd(pressedAt) || fido::press(b == io::Button::Short, pressedAt)))
     return;
   const auto press = b == io::Button::Short ? actions::Button::Short : actions::Button::Long;
@@ -376,12 +396,14 @@ void actionsTask(void*) {
     const bool pressed = io::nextButton(b, pressedAt, pdMS_TO_TICKS(100));
     if (pressed) {
       syncBleDemand();  // the link may have come up while we waited
+      machine().setUsbMounted(hid::mounted());  // and a computer been plugged in: the press binds to it
       onButton(b, pressedAt);
     }
     maybeAutoLock();
     maybeReconfigureNet();
     if (const int64_t at = g_restartAt.load(); at != 0 && monoMs() >= at) safeRestart();
-    const io::Led want = fido::ledActive()
+    // The light shows what a short press would answer now.
+    const io::Led want = fido::ledActive() && !machine().comesBeforeFido(vault::unlocked())
                              ? io::Led::Fido
                              : toLed(machine().indicator(vault::initialized(), vault::unlocked(), ble::pairing()));
     if (first || want != shown) {

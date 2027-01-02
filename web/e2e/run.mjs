@@ -1786,8 +1786,8 @@ function quantizeShots() {
   try {
     execFileSync('pngquant', ['--quality=80-95', '--speed=1', '--strip', '--skip-if-larger', '--force', '--ext', '.png', ...files]);
   } catch (e) {
-    // 99 = a file would not get smaller (kept as is); ENOENT = no pngquant.
-    if (e.status !== 99 && e.code !== 'ENOENT') throw e;
+    // 98 = a file would not get smaller, 99 = it would look worse than asked (both kept as they are); ENOENT = no pngquant.
+    if (e.status !== 98 && e.status !== 99 && e.code !== 'ENOENT') throw e;
     if (e.code === 'ENOENT') console.warn('pngquant not found: screenshots left unquantized');
   }
 }
@@ -1808,9 +1808,288 @@ async function storageGuardFlow() {
     const { ctx, page } = await open(unavailable, { lang });
     await page.locator('main [role=alert]').waitFor({ timeout: 5000 });
     check(await page.locator('.welcome, input[type=password]').count() === 0, 'unreadable vault is never offered setup');
+    if (lang === 'en') {
+      // The way out (SPEC §5): erase it, with the same press as any factory reset.
+      await page.getByRole('button', { name: 'Erase Keyra and reset…' }).click();
+      await page.getByRole('button', { name: 'Erase and start over' }).click();
+      await page.getByText('Press the button to confirm').first().waitFor({ timeout: 5000 });
+      check((await (await fetch(unavailable + '/api/state')).json()).storageReady === false, 'nothing is erased before the press');
+      await button(unavailable);
+      await page.locator('.welcome').waitFor({ timeout: 10000 });
+    }
     await ctx.close();
   }
   console.log('  ✓ storage and setup guards passed');
+}
+
+// ---------- Screens that close early, answers that come late or never (audit January 2027) ----------
+
+const csvFile = (page, buffer) => page.locator('input[type=file]').setInputFiles({ name: 'passwords.csv', mimeType: 'text/csv', buffer });
+
+/** Each case: [name, run(page, ctx, base), open options]; its own browser context and its own mock. */
+const EDGE_CASES = [
+  ['a request that outlives its screen is withdrawn', async (page, ctx, base) => {
+    await page.route('**/api/factory-reset', async (r) => {
+      await new Promise((done) => setTimeout(done, 800));
+      await r.continue();
+    });
+    await goTo(page, '/device/erase');
+    await page.locator('.alert .btn-danger-confirm').click();
+    await page.waitForTimeout(200);
+    const sent = page.waitForResponse('**/api/factory-reset');
+    await page.goBack();
+    await sent;
+    await waitFor(async () => !(await presence(ctx, base)).awaiting, 'the erase nobody sees any more is withdrawn');
+    check((await button(base)).startsWith('nothing to do'), 'a press erases nothing');
+  }],
+  ['the result of an older request never ends a newer one', async (page, ctx, base) => {
+    await goTo(page, '/device/erase');
+    await page.locator('.alert .btn-danger-confirm').click();
+    await page.locator('.ready-ready').waitFor();
+    await page.reload(); // still armed on Keyra; asking again replaces it
+    await page.locator('.alert .btn-danger-confirm').click();
+    await page.waitForTimeout(2500);
+    check((await presence(ctx, base)).awaiting && (await page.locator('.ready-ready').isVisible()), 'the screen shows what Keyra waits for');
+    await page.locator('.ready .btn-ghost').click();
+    await waitFor(async () => !(await presence(ctx, base)).awaiting, 'cancelled from the screen');
+  }],
+  ['typing that replaced an earlier request ends as typed', async (page, _ctx, base) => {
+    await row(page, 'Netflix').click();
+    await page.locator('.act-both').click();
+    await page.locator('.ready-ready').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('.layer .sheet').waitFor({ state: 'detached' });
+    await row(page, 'Spotify').click();
+    await page.locator('.act-both').click();
+    await page.locator('.ready-ready').waitFor();
+    // Press just before a poll, so that poll sees Keyra typing.
+    await page.waitForResponse('**/api/state*');
+    await page.waitForTimeout(850);
+    check((await button(base)) === 'typing both · Spotify', 'types the second account');
+    await page.locator('.ready-typed').waitFor({ timeout: 5000 });
+  }],
+  ['↓ reaches every account', async (page) => {
+    const n = (await pageApi(page, 'GET', '/api/entries')).body.entries.length;
+    await page.locator('.large-title').click();
+    const seen = new Set();
+    for (let i = 0; i < n + 5; i++) {
+      await page.keyboard.press('ArrowDown');
+      await page.waitForTimeout(120); // the list follows the route
+      seen.add(await page.evaluate(() => location.hash));
+    }
+    check(seen.size === n, `↓ visited ${seen.size} of ${n} accounts`);
+  }, { desktop: true }],
+  ['closing "Choose a network" shows Home Wi-Fi again', async (page) => {
+    await goTo(page, '/device/home');
+    await page.getByRole('switch', { name: /Use home Wi.Fi/ }).click();
+    await page.locator('.picker').waitFor();
+    await page.locator('.sheet-end .icon-btn').click();
+    await page.locator('.home-wifi').waitFor();
+    await page.waitForTimeout(600);
+    const box = await page.locator('.sheet').boundingBox();
+    check((await page.locator('.closing').count()) === 0 && box.y < 800, 'the sheet is on screen');
+    await page.keyboard.press('Escape');
+    await page.locator('.layer .sheet').waitFor({ state: 'detached' });
+  }],
+  ['a CSV that is not UTF-8 is refused, not imported with damaged passwords', async (page) => {
+    await goTo(page, '/import');
+    await page.locator('.source-card').nth(1).click();
+    await csvFile(page, Buffer.from('name,url,username,password,note\nCafé,https://cafe.example,rene,pêche-42,\n', 'latin1'));
+    await page.locator('.import .notice, .import .summary').waitFor();
+    check(/UTF-8/.test(await page.locator('.import').innerText()), `answer to a Windows-1252 file (${await page.locator('.import').innerText()})`);
+  }],
+  ['an import that stops says so, and never asks to delete the file', async (page) => {
+    await goTo(page, '/import');
+    await page.locator('.source-card').nth(1).click();
+    let n = 0;
+    await page.route('**/api/entries/import', (r) => (++n === 2 ? r.abort() : r.continue()));
+    await csvFile(page, Buffer.from('name,url,username,password,note\n' + Array.from({ length: 120 }, (_, i) => `Acc ${i},https://s${i}.example,u${i},pw${i},`).join('\n')));
+    await page.locator('.import .btn-primary', { hasText: 'Import 120' }).click();
+    const notice = page.locator('.import .notice');
+    await notice.waitFor();
+    check(/stopped before the end/.test(await notice.innerText()), `result of a broken import (${await notice.innerText()})`);
+  }],
+  ['the QR preview counts its accounts', async (page) => {
+    await goTo(page, '/import');
+    await page.locator('.source-wide').click();
+    await page.locator('.import input[type=file]').setInputFiles({
+      name: 'export.png',
+      mimeType: 'image/png',
+      buffer: await qrPng(migrationUri([{ secret: Buffer.from('12345678901234567890'), name: 'Linear:me', issuer: 'Linear' }])),
+    });
+    await page.locator('.qr-list').waitFor();
+    const found = await page.locator('.import .t2').innerText();
+    check(found === 'Found 1 account', `QR preview title (${found})`);
+  }],
+  ['Unlock works again after the wait, whatever was typed meanwhile', async (page) => {
+    await page.locator('.top-bar .icon-btn').last().click();
+    await page.locator('button', { hasText: /^Unlock$/ }).click();
+    await page.route('**/api/unlock', (r) => r.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: 'wrong', message: '', retryAfterMs: 1200 }) }));
+    const pw = page.locator('input[type=password]');
+    for (let i = 0; i < 4; i++) {
+      await pw.fill('wrong');
+      await page.locator('button[type=submit]').click();
+      await page.locator('.field-error').waitFor();
+      // A key every 40 ms until past the end of the wait: one always falls between its last two ticks.
+      await pw.pressSequentially('x'.repeat(36), { delay: 40 });
+      await page.waitForTimeout(900);
+      check(await page.locator('button[type=submit]').isEnabled(), 'Unlock is enabled once the wait is over');
+    }
+  }],
+  ['a reload survives a dropped first poll', async (page) => {
+    let n = 0;
+    await page.route('**/api/state*', (r) => (n++ === 0 ? r.abort() : r.continue()));
+    await page.reload();
+    await page.locator('.list-pane .acc-row').first().waitFor({ timeout: 9000 });
+  }],
+  ['a lock Keyra never heard of is not called a lock', async (page, _ctx, base) => {
+    await page.route('**/api/**', (r) => r.abort());
+    await page.locator('.top-bar .icon-btn').last().click();
+    await page.locator('.locked-glyph').waitFor();
+    const text = await page.locator('.unlock').innerText();
+    check(/didn't answer/.test(text) && !/Vault locked|You locked/.test(text), `lock screen when Keyra is out of reach (${text})`);
+    await page.unroute('**/api/**');
+    await button(base, 'long');
+    await page.locator('.unlock h1', { hasText: 'Vault locked' }).waitFor({ timeout: 8000 });
+  }],
+  ['one account never shows the password of another', async (page, _ctx, base) => {
+    const id = (title) => page.locator('.acc-row', { hasText: title }).first().getAttribute('data-id');
+    const [a, b] = [await id('Netflix'), await id('Spotify')];
+    await goTo(page, `/a/${a}`);
+    await page.waitForTimeout(200);
+    await goTo(page, `/a/${b}`);
+    await page.waitForTimeout(300);
+    await page.setViewportSize({ width: 800, height: 900 }); // from two panes to a sheet
+    await page.locator('.details .kv-row', { hasText: 'Password' }).locator('.icon-btn').first().click();
+    await page.locator('.ready-ready').waitFor();
+    await button(base);
+    await page.locator('.details .secret').waitFor();
+    await page.route(`**/api/entries/${a}`, async (r) => {
+      await new Promise((done) => setTimeout(done, 1500));
+      await r.continue();
+    });
+    await page.goBack();
+    await page.locator('.acc-title', { hasText: 'Netflix' }).waitFor();
+    check((await page.locator('.details .secret').count()) === 0, 'no password of the account before');
+  }, { desktop: true }],
+  ['a device known before is not announced as just paired', async (page, ctx, base) => {
+    await page.route('**/api/ble', async (r) => {
+      if (r.request().method() === 'GET') await new Promise((done) => setTimeout(done, 700));
+      await r.continue();
+    });
+    await page.evaluate(() => (location.hash = '#/device/pair'));
+    await page.reload();
+    await page.locator('.ready-ready').waitFor();
+    await waitFor(async () => (await presence(ctx, base)).awaiting, 'pairing armed');
+    check((await button(base)) === 'approved ble_pair', 'button approves pairing');
+    await page.waitForTimeout(3500);
+    check((await page.locator('.ready-typed').count()) === 0 && (await page.locator('.ready-ready').isVisible()), 'still waiting for a new device');
+  }],
+  ['the focus goes to what asks for the press', async (page) => {
+    await row(page, 'Netflix').click();
+    await page.waitForTimeout(400); // the sheet has settled
+    await page.locator('.act-both').focus();
+    await page.keyboard.press('Enter');
+    await page.locator('.ready-ready').waitFor();
+    check(await page.evaluate(() => document.activeElement?.classList.contains('ready') && !!document.activeElement.getAttribute('aria-labelledby')), 'Ready has the focus');
+  }],
+  ['a restore Keyra could not finish does not blame the passphrase', async (page) => {
+    await goTo(page, '/restore');
+    await page.route('**/api/restore', (r) => r.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify({ awaiting: 'button', op: 'restore', expiresIn: 60000, cancel: 'c'.repeat(32), requestId: 'a'.repeat(32) }) }));
+    await page.route('**/api/state*', async (r) => {
+      const res = await r.fetch({ url: r.request().url().split('?')[0] });
+      await r.fulfill({ response: res, json: { ...(await res.json()), request: { requestId: 'a'.repeat(32), kind: 'presence', state: 'failed', code: 'failed' } } });
+    });
+    await page.locator('.backup input[type=file]').last().setInputFiles({ name: 'b.json', mimeType: 'application/json', buffer: Buffer.from('{}') });
+    await page.locator('.backup input[type=password]').last().fill('backup passphrase 2026');
+    await page.locator('.backup button', { hasText: /^Restore$/ }).last().click();
+    await page.locator('.toast', { hasText: "couldn't finish the restore" }).waitFor();
+    check((await page.getByText('Wrong passphrase').count()) === 0, 'the passphrase is not blamed');
+  }],
+  ['deleting an account is not "deleted itself after its last use"', async (page, _ctx, base) => {
+    const id = await row(page, 'Netflix').getAttribute('data-id');
+    await pageApi(page, 'PUT', `/api/entries/${id}`, { burnAfter: 2 });
+    await page.reload();
+    await row(page, 'Netflix').click();
+    await page.locator('.acc-tools .icon-btn').last().click();
+    await page.locator('.ready-ready').waitFor();
+    await button(base);
+    await page.locator('.delete-btn').click();
+    await page.locator('.alert .btn-danger-confirm').click();
+    await page.locator('.ready-ready').waitFor();
+    await button(base);
+    await page.locator('.edit-form').waitFor({ state: 'detached' });
+    await page.waitForTimeout(600);
+    check((await page.locator('.toast').textContent()) === 'Deleted', `toast after a deletion (${await page.locator('.toast').textContent()})`);
+  }, { desktop: true }],
+  ['a star that fails because Keyra locked says only that', async (page) => {
+    await row(page, 'Netflix').click();
+    await page.locator('.star-btn').waitFor();
+    // The star, not a poll, meets the lock.
+    await page.route('**/api/entries/*', (r) => (r.request().method() === 'PUT' ? r.fulfill({ status: 401, contentType: 'application/json', body: '{"error":"locked","message":"Vault is locked"}' }) : r.continue()));
+    await page.locator('.star-btn').click();
+    await page.locator('.locked-glyph').waitFor();
+    check((await page.locator('.toast').count()) === 0, 'no "couldn\'t save" over the lock screen');
+  }],
+];
+
+async function edgeFlow() {
+  console.log('edge cases -en');
+  for (const [name, run, opts = {}] of EDGE_CASES) {
+    const base = await startMock();
+    const before = errors.length;
+    const { ctx, page } = await open(base, { ...opts, lang: 'en' });
+    await unlockUi(page);
+    await run(page, ctx, base).catch((e) => {
+      throw new Error(`${name}: ${e.message}`);
+    });
+    // Requests are refused and dropped here on purpose; only a script error still counts.
+    for (let i = errors.length - 1; i >= before; i--) if (errors[i].includes('Failed to load resource')) errors.splice(i, 1);
+    console.log(`  ✓ ${name}`);
+    await ctx.close();
+  }
+}
+
+// SPEC §6.1: one account cannot be read. The others work, the owner is told, and no backup passes for whole.
+async function damageFlow() {
+  for (const lang of ['ar', 'en']) {
+    const base = await startMock({ MOCK_DAMAGED: '1', MOCK_BACKUP_DAYS: '100' });
+    const opts = { lang };
+    const { ctx, page, tag } = await open(base, opts);
+    const before = errors.length;
+    await unlockUi(page);
+    const notice = page.locator('.list-pane .notice-err');
+    await notice.waitFor({ timeout: 8000 });
+    check((await notice.textContent()).includes(L(opts, "1 account can't be read", 'حساب واحد')), 'the damage is named');
+    check((await page.locator('.acc-row').count()) > 3, 'the other accounts are there');
+    check(!('damaged' in (await (await fetch(base + '/api/state')).json())), 'nothing about it without a session');
+    await shot(page, `damaged${tag}`);
+
+    await goTo(page, '/backup');
+    await page.locator('.backup input[type=password]').first().fill('backup passphrase 2026');
+    await page.locator('.backup .btn-primary').first().click();
+    const ask = page.locator('[role=alertdialog]');
+    await ask.waitFor({ timeout: 5000 });
+    check((await (await fetch(base + '/api/state')).json()).presence.awaiting === false, 'refused before any press');
+    await shot(page, `backup-partial${tag}`);
+    await ask.getByRole('button', { name: L(opts, 'Back up the rest', 'انسخ الباقي') }).click();
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.locator('.ready-ready').waitFor().then(() => button(base)),
+    ]);
+    check(/^keyra-backup-partial-\d{8}\.json$/.test(download.suggestedFilename()), `named as partial (${download.suggestedFilename()})`);
+    check((await pageApi(page, 'GET', '/api/settings')).body.lastBackupAt < Date.now() / 1000 - 86400, 'the backup reminder stays');
+
+    // Too big to restore (SPEC §5): says so, and no file.
+    await page.route('**/api/backup', (r) => r.fulfill({ status: 507, contentType: 'application/json', body: '{"error":"full","message":""}' }));
+    await page.locator('.backup input[type=password]').first().fill('backup passphrase 2026');
+    await page.locator('.backup .btn-primary').first().click();
+    await page.locator('.backup .notice-err', { hasText: L(opts, 'too big', 'أكبر') }).waitFor({ timeout: 5000 });
+    await shot(page, `backup-too-big${tag}`);
+    expectErrors(before, 500, 507);
+    await ctx.close();
+  }
+  console.log('  ✓ damaged account passed');
 }
 
 // ---------- run ----------
@@ -1819,6 +2098,7 @@ const t0 = Date.now();
 try {
   browser = await chromium.launch();
   await storageGuardFlow();
+  await damageFlow();
   const seeded = await startMock();
   const fresh1 = await startMock({ MOCK_FRESH: '1' });
   const fresh2 = await startMock({ MOCK_FRESH: '1' });
@@ -1886,6 +2166,7 @@ try {
   await lazyFlow(await startMock(), { lang: 'en', dark: true, desktop: true });
   await bigVaultFlow(await startMock({ MOCK_ENTRIES: '5000' }), {});
   await bigVaultFlow(await startMock({ MOCK_ENTRIES: '5000' }), { lang: 'en', dark: true, desktop: true });
+  await edgeFlow();
 
   quantizeShots();
   if (errors.length) {

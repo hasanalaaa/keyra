@@ -28,6 +28,8 @@ export interface SaveCard {
   username: string;
   /** The login to update (mode "update"). */
   replace?: number;
+  /** How long the password behind this card is still held, in ms: Save works until then. */
+  expiresIn: number;
 }
 
 export type Reach = 'not_connected' | 'unreachable' | 'not_keyra' | 'uninitialized' | 'locked' | 'ready' | 'invalid_token' | 'forbidden';

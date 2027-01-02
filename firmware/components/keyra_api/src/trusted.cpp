@@ -80,13 +80,18 @@ bool commitTrust(const Browser& pending) {
   do {
     esp_fill_random(&b.id, sizeof b.id);
   } while (b.id == 0 || g_store.contains(b.id));
+  const Store before = g_store;
   const uint32_t evicted = g_store.add(b);
+  if (persistLocked() != ESP_OK) {
+    g_store = before;
+    return false;
+  }
   if (evicted != 0) {
     for (const std::string& t : sessions().endTrusted(evicted)) machine().cancelOwned(t);
     ESP_LOGI(TAG, "trusted browser limit reached; forgot the least recently used one");
   }
   ESP_LOGI(TAG, "browser trusted: %s", b.name.c_str());
-  return persistLocked() == ESP_OK;
+  return true;
 }
 
 }  // namespace
@@ -125,6 +130,12 @@ uint32_t recognise(httpd_req_t* r, std::string& token) {
     persistLocked();
   }
   return g_store.all()[*i].id;
+}
+
+bool known(httpd_req_t* r) {
+  const std::string token = cookieToken(r);
+  std::lock_guard<std::mutex> lock(g_mu);
+  return findLocked(token).has_value();
 }
 
 esp_err_t requestApproval(httpd_req_t* r) {
@@ -181,8 +192,12 @@ esp_err_t revoke(httpd_req_t* r, uint32_t id) {
     for (const Browser& b : g_store.all()) {
       if (b.id == id) name = b.name;
     }
+    const Store before = g_store;
     if (!g_store.remove(id)) return http::sendError(r, http::k404, "not_found", "No such trusted browser");
-    if (persistLocked() != ESP_OK) return http::sendError(r, http::k500, "storage", "Could not save");
+    if (persistLocked() != ESP_OK) {
+      g_store = before;  // still trusted, as the answer says: trying again works
+      return http::sendError(r, http::k500, "storage", "Could not save");
+    }
   }
   activity::log(activity::Kind::TrustedRemoved, 0, name);
   // Its sessions end, and so does whatever they left waiting for the button

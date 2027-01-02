@@ -29,6 +29,7 @@ type View = { kind: 'main' } | { kind: 'pick' } | { kind: 'password'; net: Netwo
 export function HomeWifiSheet({ settings, onChange, onClose }: { settings: S; onChange: () => void; onClose: () => void }) {
   const app = useApp();
   const [view, setView] = useState<View>({ kind: 'main' });
+  const [backs, setBacks] = useState(0); // closing a sub-view slides the sheet away: a new one comes up with the main view
   const [target, setTarget] = useState<{ enabled: boolean; ssid: string }>({ enabled: false, ssid: '' });
   const [apMode, setApMode] = useState(settings.apMode);
   const presence = usePresence('home_wifi');
@@ -165,9 +166,17 @@ export function HomeWifiSheet({ settings, onChange, onClose }: { settings: S; on
   const sub = view.kind !== 'main' && p.kind === 'idle';
   return (
     <Sheet
+      key={backs}
       title={view.kind === 'pick' ? t('homeChoose') : t('homeWifi')}
       size="md"
-      onClose={sub ? () => setView({ kind: 'main' }) : onClose}
+      onClose={
+        sub
+          ? () => {
+              setView({ kind: 'main' });
+              setBacks(backs + 1);
+            }
+          : onClose
+      }
       dismissible={p.kind !== 'ready'}
     >
       {body}

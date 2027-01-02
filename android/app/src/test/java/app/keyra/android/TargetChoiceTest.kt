@@ -31,7 +31,7 @@ class TargetChoiceTest {
     }
 
     @Test
-    fun aForgottenBondFallsBackToKeyrasChoice() {
+    fun aForgottenBondIsNoLongerValid() {
         assertEquals(mac.addr, stillValid(mac.addr, listOf(mac)))
         assertNull(stillValid(phone.addr, listOf(mac)))
         assertEquals("usb", stillValid("usb", emptyList()))

@@ -116,7 +116,8 @@ esp_err_t handleAny(httpd_req_t* r) {
   // Requests for other hosts (via the catch-all DNS) go to the app; this also
   // keeps DNS-rebinding pages from reaching the API under a foreign origin.
   const size_t hostLen = httpd_req_get_hdr_value_len(r, "Host");
-  if (hostLen > kMaxHostLen || !isOwnHost(http::header(r, "Host", kMaxHostLen), net::homeIp())) return redirectHome(r);
+  if (hostLen > kMaxHostLen || !isOwnHost(http::header(r, "Host", kMaxHostLen), net::homeIp(), net::apIp()))
+    return redirectHome(r);
 
   const Method method = toMethod(r->method);
   if (path.substr(0, 5) == "/api/") return handleApi(r, method, path);

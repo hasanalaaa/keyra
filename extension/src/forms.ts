@@ -28,7 +28,7 @@ export function isVisible(el: HTMLElement): boolean {
 }
 
 const TEXTUAL = new Set(['text', 'email', 'tel', '']);
-const NOT_LOGIN = /search|query|captcha|coupon|promo|otp|totp|2fa|mfa|one.?time|verif\w*.?code|security.?code|sms.?code|cvv|cvc|card|zip|postal|city|street|address|amount|quantity|message|comment|subject|title|url|website|company|first.?name|last.?name|full.?name|given|family|birth|age\b/i;
+const NOT_LOGIN = /search|query|captcha|coupon|promo|otp|totp|2fa|mfa|one.?time|verif\w*.?code|security.?code|sms.?code|cvv|cvc|card|zip|postal|city|street|address|amount|quantity|message|comment|subject|title|url|website|company|first.?name|last.?name|full.?name|given|family|birth|\bage\b/i;
 const USERNAME_HINT = /user|login|account|identifier|email|e-mail|mail|phone|mobile|اسم المستخدم|المستخدم|البريد|الإيميل|الهاتف|الجوال|رقم الموبايل|الحساب/i;
 const STRONG_USERNAME = /^(user(name|_?id)?|login(_?id|name)?|email|e-mail|identifier|account|uid|loginfmt|session\[username_or_email\])$/i;
 const OTP_FIELD = /otp|totp|2fa|mfa|one.?time|verif\w*.?code|security.?code|sms.?code|cvv|cvc|card.?(code|number)|رمز التحقق/i;
@@ -73,7 +73,8 @@ function isUsernameCandidate(el: HTMLInputElement): boolean {
   if (ac.includes('username') || ac.includes('email') || ac.includes('webauthn')) return true;
   if (ac.includes('one-time-code') || ac.some((t) => /^(cc-|address|postal|street|given|family|name$|organization|tel-extension)/.test(t))) return false;
   if (el.getAttribute('role') === 'combobox' && !USERNAME_HINT.test(fieldText(el))) return false;
-  return !NOT_LOGIN.test(`${el.name} ${el.id} ${el.placeholder}`) || el.type === 'email';
+  // "Email address" is a username, not a street; its "address" must not count.
+  return !NOT_LOGIN.test(`${el.name} ${el.id} ${el.placeholder}`.replace(/e-?mail[\s_-]*address/gi, 'email')) || el.type === 'email';
 }
 
 function usernameScore(el: HTMLInputElement): number {

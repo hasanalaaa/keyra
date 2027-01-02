@@ -290,13 +290,22 @@ function loginsView(): HTMLElement {
     results.hidden = false;
     results.replaceChildren(...(hits.length ? hits.map(row) : [h('li', { class: 'empty' }, t('menuNoResults'))]));
   };
-  q.addEventListener('focus', async () => {
-    if (all) return;
+  let loading = false;
+  const load = async () => {
+    if (all || loading) return show();
+    loading = true;
     const r = await send<Reply<{ entries: Login[] }>>({ t: 'popupEntries' });
-    all = r.ok ? [...r.entries].sort((a, b) => a.title.localeCompare(b.title)) : [];
-    show();
-  });
-  q.addEventListener('input', show);
+    loading = false;
+    if (r.ok) {
+      all = [...r.entries].sort((a, b) => a.title.localeCompare(b.title));
+      return show();
+    }
+    // Not "no matches": say why, and ask again on the next key or focus.
+    results.hidden = false;
+    results.replaceChildren(h('li', { class: 'empty' }, errText(r)));
+  };
+  q.addEventListener('focus', () => void load());
+  q.addEventListener('input', () => void load());
   v.append(h('h2', { class: 'section' }, t('allLogins')), h('label', { class: 'search' }, icon('search', 18), q), results);
   v.append(h('p', { class: 'foot' }, page ? t('menuFoot') : ''));
   return v;

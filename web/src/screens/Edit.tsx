@@ -137,8 +137,11 @@ export function EditAccount({ id }: { id?: number }) {
     if (k === 'failed') toast(t('genericError'), 'error');
     if (k !== 'done') return;
     toast(t('deleted'), 'ok');
-    void loadEntries();
-    after.current = () => replace('/');
+    after.current = () => {
+      replace('/');
+      // Only now: the account still open behind this sheet would take its absence for "deleted itself after its last use".
+      void loadEntries();
+    };
     setInitial(form);
     ctl.current?.close();
   }, [del.phase.kind]);

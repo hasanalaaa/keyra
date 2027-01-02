@@ -22,6 +22,9 @@ object ResultMessages {
         "not_found" -> R.string.err_not_found
         "forbidden" -> R.string.err_forbidden
         "no_time" -> R.string.err_no_time
+        "ble_disabled" -> R.string.err_ble_disabled
+        "bonds_full" -> R.string.err_bonds_full
+        "ble_unavailable" -> R.string.err_ble_unavailable
         "invalid" -> R.string.err_invalid
         "host_mismatch" -> R.string.err_host_mismatch
         "too_large" -> R.string.err_too_large

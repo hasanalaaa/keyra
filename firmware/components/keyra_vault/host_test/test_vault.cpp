@@ -107,6 +107,64 @@ TEST(rate_limit_survives_reboot_from_boot) {
   CHECK(r->counter.value == 0);
 }
 
+// SPEC §6: a stranger's guesses do not delay a browser the owner trusted.
+TEST(strangers_do_not_delay_a_trusted_browser) {
+  auto r = Rig::ready();
+  (*r)->lock();
+  uint32_t retry = 0;
+  for (int i = 0; i < 14; ++i, r->clock.now += retry) CHECK((*r)->unlock("bad", &retry) == Status::WrongPassphrase);
+  r->clock.now -= retry;  // the 15 minutes have just begun
+  CHECK((*r)->unlock(kPass, &retry) == Status::RateLimited && retry == 900000);
+  CHECK(r->counter.value == 14 && r->trustedCounter.value == 0);
+  CHECK((*r)->unlock(kPass, &retry, true) == Status::Ok);
+  CHECK((*r)->failedBeforeUnlock() == 14);  // the owner is told about them
+  // The owner's unlock gives the stranger no try before that wait is over.
+  (*r)->lock();
+  CHECK((*r)->unlock(kPass, &retry) == Status::RateLimited && retry == 900000);
+  r->clock.now += 900000;
+  CHECK((*r)->unlock(kPass, &retry) == Status::Ok);
+  // Changing the passphrase and the recovery key follow the same rule.
+  RecoveryKey key{};
+  CHECK((*r)->createRecovery(0, key) == Status::Ok);
+  for (int i = 0; i < 5; ++i) CHECK((*r)->unlock("bad", &retry) == Status::WrongPassphrase);
+  CHECK((*r)->changePassphrase(kPass, kPass, &retry) == Status::RateLimited);
+  CHECK((*r)->changePassphrase(kPass, kPass, &retry, true) == Status::Ok);
+  CHECK((*r)->checkRecovery(key, &retry) == Status::RateLimited);
+  CHECK((*r)->recover(key, kPass, &retry, true) == Status::Ok);
+}
+
+// A trusted browser may guess no faster than anyone else, across reboots too.
+TEST(trusted_browsers_have_the_same_limit) {
+  auto r = Rig::ready();
+  (*r)->lock();
+  uint32_t expected = 0, retry = 0;
+  r->crypto.onPbkdf2 = [&] { CHECK(r->trustedCounter.value == expected); };  // saved before the KDF
+  for (uint32_t n = 1; n <= 16; ++n) {
+    expected = n;
+    CHECK((*r)->unlock("bad", &retry, true) == Status::WrongPassphrase && retry == unlockDelayMs(n));
+    if (!retry) continue;
+    const int calls = r->crypto.pbkdf2Calls;
+    r->clock.now += retry - 1;
+    CHECK((*r)->unlock(kPass, &retry, true) == Status::RateLimited && retry == 1);
+    CHECK(r->crypto.pbkdf2Calls == calls);
+    r->clock.now += 1;
+  }
+  r->crypto.onPbkdf2 = nullptr;
+  CHECK(r->counter.value == 0);  // and its guesses are not counted against the others
+  r->reboot();
+  CHECK((*r)->init() == Status::Ok);
+  CHECK((*r)->unlock(kPass, &retry, true) == Status::RateLimited && retry == 900000);
+  // A right passphrase from anywhere ends it, as it always did.
+  CHECK((*r)->unlock(kPass, &retry) == Status::Ok);
+  CHECK(r->trustedCounter.value == 0 && (*r)->failedBeforeUnlock() == 16);
+  CHECK((*r)->unlock(kPass, &retry, true) == Status::Ok);
+  // A count that cannot be saved stops the attempt.
+  r->trustedCounter.failStore = true;
+  const int calls = r->crypto.pbkdf2Calls;
+  CHECK((*r)->unlock(kPass, nullptr, true) == Status::StorageError);
+  CHECK(r->crypto.pbkdf2Calls == calls);
+}
+
 TEST(counter_write_failure_blocks_kdf) {
   auto r = Rig::ready();
   (*r)->lock();

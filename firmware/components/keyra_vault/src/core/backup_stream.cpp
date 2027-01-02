@@ -4,13 +4,13 @@
 #include <cstring>
 
 #include "entry_codec.hpp"
+#include "gcm_blocks.hpp"
 #include "json.hpp"
 #include "secure_buf.hpp"
 
 namespace keyra::vault::backup {
 namespace {
 
-constexpr size_t kMaxEnvelopeBytes = 8 * 1024 * 1024;
 constexpr size_t kMaxEntryJson = 64 * 1024;
 constexpr size_t kMaxPasskeysJson = 128 * 1024;
 constexpr char kDataKey[] = "\"data\":\"";
@@ -26,10 +26,16 @@ class PlainReader {
   ~PlainReader() { wipe(item_); }
 
   bool write(const uint8_t* bytes, size_t n) {
-    for (size_t i = 0; i < n; ++i)
+    for (size_t i = 0; i < n; ++i) {
+      const State before = state_;
       if (!step(char(bytes[i]))) return false;
+      pieceEnded_ = state_ != before && (before == State::Prefix || (state_ != State::Entries &&
+                    state_ != State::InEntry && state_ != State::PasskeysKey && state_ != State::PasskeysObject));
+    }
     return true;
   }
+  // The last byte ended a piece of exportBackupStream(): the opening, an account, "]", the passkeys or "}".
+  bool pieceEnded() const { return pieceEnded_; }
   bool finish() const { return state_ == State::Done; }
   bool full() const { return full_; }
 
@@ -143,7 +149,7 @@ class PlainReader {
   State state_ = State::Prefix;
   size_t prefixPos_ = 0;
   int depth_ = 0;
-  bool inString_ = false, escaped_ = false, full_ = false;
+  bool inString_ = false, escaped_ = false, full_ = false, pieceEnded_ = false;
   SecureString item_;
 };
 
@@ -187,14 +193,25 @@ Status readStream(Crypto& crypto, const std::string& passphrase, const Source& s
   Envelope env;
   std::unique_ptr<Crypto::Aead> op;
   std::unique_ptr<PlainReader> plain;
+  std::unique_ptr<OldPieces> old;  // a file of 0.3.3 to 0.4.7 (gcm_blocks.hpp)
   uint8_t held[16] = {};
   size_t cipherLen = 0;
   size_t heldLen = 0, quartetLen = 0, count = 0;
   char quartet[4] = {};
   bool padded = false, closed = false;
   bool parseInvalid = false;
+  bool begun = false;
   auto decrypted = [&](const uint8_t* data, size_t n) -> Status {
     uint8_t* out = plainBuf.data();
+    if (!begun && old && !old->recognises(data, n)) old.reset();
+    begun = true;
+    for (; old && n && !parseInvalid; ++data, --n) {
+      uint8_t p = old->open(*data);
+      if (!plain->write(&p, 1)) parseInvalid = true;
+      else if (plain->pieceEnded()) old->endPiece();
+      mem::zeroize(&p, 1);
+    }
+    if (old) return Status::Ok;
     while (n) {
       const size_t take = std::min<size_t>(n, 4096);
       size_t produced = 0;
@@ -249,8 +266,9 @@ Status readStream(Crypto& crypto, const std::string& passphrase, const Source& s
         const bool derived = crypto.pbkdf2Sha256(passphrase, env.salt, sizeof env.salt,
                                                  env.iterations, key, sizeof key);
         if (derived) op = crypto.gcmStream(key, env.iv, false);
+        if (derived && env.version == 3) old = std::make_unique<OldPieces>(crypto, key, env.iv);
         mem::zeroize(key, sizeof key);
-        if (!derived || !op) return Status::StorageError;
+        if (!derived || !op || (old && !old->ok())) return Status::StorageError;
         plain = std::make_unique<PlainReader>(env.version, maxEntries, pending.entries, pending.passkeys);
         prefix.clear();
         state = State::Data;
@@ -287,7 +305,8 @@ Status readStream(Crypto& crypto, const std::string& passphrase, const Source& s
   }
   uint8_t out[16] = {};
   size_t produced = 0;
-  const Crypto::Open opened = op->verify(held, out, produced);
+  const Crypto::Open opened = !old ? op->verify(held, out, produced)
+                              : !parseInvalid && old->sealed(held) ? Crypto::Open::Ok : Crypto::Open::AuthFailed;
   if (opened == Crypto::Open::AuthFailed) {
     mem::zeroize(out, sizeof out);
     return Status::WrongPassphrase;

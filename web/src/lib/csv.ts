@@ -3,6 +3,15 @@ import type { EntryInput } from './types';
 
 export type Source = 'apple' | 'chrome' | 'bitwarden' | '1password';
 
+/** The file as text, or null when it is not UTF-8: a lenient read would quietly turn é into � inside passwords. */
+export function decodeText(buf: ArrayBuffer): string | null {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(buf);
+  } catch {
+    return null;
+  }
+}
+
 /** RFC 4180: quoted fields, "" escapes, CRLF/LF/CR line breaks (also inside quotes), leading BOM. */
 export function parseCsv(text: string): string[][] {
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
@@ -157,3 +166,26 @@ export function parseExport(text: string): ParsedImport | null {
 
 export const dupKey = (e: { title: string; username: string; url: string }): string =>
   `${e.title}\u0000${e.username}\u0000${e.url}`;
+
+/**
+ * How many rows the device will skip (SPEC §5): a row that repeats an earlier one in everything, and
+ * the rows that accounts already in Keyra stand for, one each.
+ */
+export function countKnown(rows: readonly ImportEntry[], existing: readonly Parameters<typeof dupKey>[0][]): number {
+  const here = new Map<string, number>();
+  for (const e of existing) here.set(dupKey(e), (here.get(dupKey(e)) ?? 0) + 1);
+  const seen = new Set<string>();
+  let known = 0;
+  for (const r of rows) {
+    const key = dupKey(r);
+    const whole = JSON.stringify([key, r.password, r.totp, r.notes]);
+    const left = here.get(key) ?? 0;
+    if (seen.has(whole)) known++;
+    else if (left > 0) {
+      known++;
+      here.set(key, left - 1);
+    }
+    seen.add(whole);
+  }
+  return known;
+}

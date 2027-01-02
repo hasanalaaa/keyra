@@ -12,6 +12,7 @@ export function errorText(e: unknown, fallback: Key = 'genericError'): string {
     if (e.code === 'ble_unavailable') return t('bleUnavailable');
     if (e.code === 'entry_changed') return t('revealChanged');
     if (e.code === 'session_required') return t('eraseSessionRequired');
+    if (e.code === 'corrupt') return t('besideDamage');
   }
   return t(fallback);
 }

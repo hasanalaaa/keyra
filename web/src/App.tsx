@@ -7,6 +7,7 @@ import { t, type Key } from './lib/i18n';
 import { Welcome } from './screens/Welcome';
 import { setupInProgress } from './lib/setupDraft';
 import { Unlock } from './screens/Unlock';
+import { StorageProblem } from './screens/StorageProblem';
 import { Vault } from './screens/Vault';
 import { lazy } from './components/Lazy';
 
@@ -47,7 +48,7 @@ export function App() {
       </div>
     );
   } else if (d.storageReady === false) {
-    screen = <main class="card pad"><h1>Keyra</h1><p role="alert">{t('storageUnavailable')}</p></main>;
+    screen = <StorageProblem />;
     banner = false;
   } else if (route.name === 'setup' && (!d.initialized || setupInProgress())) {
     screen = <Setup step={route.step} />;

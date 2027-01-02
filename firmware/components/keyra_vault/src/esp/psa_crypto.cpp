@@ -1,5 +1,6 @@
 // ESP-IDF 6 ships Mbed TLS 4 / TF-PSA-Crypto, where the legacy mbedtls_gcm_*,
 // mbedtls_md_hmac and PKCS#5 APIs are private; the PSA API is the public one.
+#include "core/gcm_blocks.hpp"
 #include "esp_adapters.hpp"
 #include "psa/crypto.h"
 
@@ -34,6 +35,7 @@ class TempKey {
   bool ok_ = false;
 };
 
+// Only behind WholeBlocks: the chip's driver takes a piece that is not whole blocks at the end alone.
 class PsaAead final : public Crypto::Aead {
  public:
   PsaAead(const uint8_t key[32], const uint8_t iv[12], bool encrypt)
@@ -117,7 +119,14 @@ Crypto::Open PsaCrypto::gcmOpen(const uint8_t key[32], const uint8_t iv[12], con
 std::unique_ptr<Crypto::Aead> PsaCrypto::gcmStream(const uint8_t key[32], const uint8_t iv[12],
                                                    bool encrypt) {
   auto op = std::make_unique<PsaAead>(key, iv, encrypt);
-  return op->ok() ? std::move(op) : nullptr;
+  if (!op->ok()) return nullptr;
+  return std::make_unique<WholeBlocks>(std::move(op));
+}
+
+bool PsaCrypto::aesBlock(const uint8_t key[32], const uint8_t in[16], uint8_t out[16]) {
+  TempKey k(PSA_KEY_TYPE_AES, key, 32, PSA_KEY_USAGE_ENCRYPT, PSA_ALG_ECB_NO_PADDING);
+  size_t len = 0;
+  return k.ok() && psa_cipher_encrypt(k.id(), PSA_ALG_ECB_NO_PADDING, in, 16, out, 16, &len) == PSA_SUCCESS && len == 16;
 }
 
 bool PsaCrypto::hmac(Hash h, const uint8_t* key, size_t keyLen, const uint8_t* msg, size_t msgLen,

@@ -253,3 +253,134 @@ describe('F13: the Wi-Fi password answers alike whether a guess is right', () =>
     expect(Object.keys(same.body).sort()).toEqual(Object.keys(other.body).sort());
   });
 });
+
+/** An app's access token, created with its press. */
+async function appToken(b: Browser, name: string): Promise<string> {
+  const body = { name, kind: 'app', scope: 'all' };
+  expect((await b.call('POST', '/tokens', body)).status).toBe(202);
+  await press();
+  const made = await b.call('POST', '/tokens', body);
+  expect(made.status).toBe(201);
+  return made.body.token;
+}
+const mockUsb = (usb: boolean) => fetch(`${base}/__mock/usb`, { method: 'POST', body: JSON.stringify({ usb }) });
+/** Waits until nothing types and nothing waits; what the last action came to. */
+async function lastResult(b: Browser): Promise<string> {
+  for (let i = 0; i < 60; i++) {
+    const s = (await b.call('GET', '/state')).body;
+    if (!s.pending && s.last && s.last.at < 1500) return s.last.code;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error('no result');
+}
+
+describe('SPEC §17: a waiting save names the token that asked', () => {
+  it('to a session only', async () => {
+    const b = new Browser();
+    await b.unlock();
+    const token = await appToken(b, 'Pixel 9');
+    const r = await fetch(`${base}/api/agent/save`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify({ title: 'New site', password: 'x' }) });
+    expect(r.status).toBe(202);
+    expect((await b.call('GET', '/state')).body.presence).toMatchObject({ awaiting: true, op: 'agent_save', by: 'Pixel 9' });
+    expect((await new Browser().call('GET', '/state')).body.presence).not.toHaveProperty('by');
+    await cancelPress();
+    expect((await b.call('POST', '/factory-reset')).status).toBe(202); // a browser's own request names nobody
+    expect((await b.call('GET', '/state')).body.presence).not.toHaveProperty('by');
+    await cancelPress();
+  });
+});
+
+describe('SPEC §5: the chip temperature', () => {
+  it('is for a session only', async () => {
+    const b = new Browser();
+    await b.unlock();
+    expect((await b.call('GET', '/state')).body.device.tempC).toBeTypeOf('number');
+    expect((await new Browser().call('GET', '/state')).body.device).not.toHaveProperty('tempC');
+  });
+});
+
+describe('SPEC §10.4, §12.5a: a lock or another computer ends what was asked for', () => {
+  it('a sequence part does not wait on the next computer', async () => {
+    const b = new Browser();
+    await b.unlock();
+    await b.call('PUT', '/settings', { lockOnUsb: false });
+    const made = await b.call('POST', '/entries', { title: 'Two steps', username: 'ann', password: 'pw', sequence: '{USERNAME}{PRESS}{PASSWORD}' });
+    for (const swap of [true, false]) {
+      expect((await b.call('POST', '/type', { id: made.body.id, what: 'sequence', target: 'usb' })).status).toBe(202);
+      await press();
+      if (swap) {
+        await mockUsb(false);
+        await mockUsb(true);
+        expect(await lastResult(b)).toBe('host_changed');
+      } else {
+        await new Promise((r) => setTimeout(r, 600));
+        expect((await b.call('GET', '/state')).body.pending.part).toBe(2);
+        await cancelPress();
+      }
+    }
+    await b.call('PUT', '/settings', { lockOnUsb: true });
+  });
+
+  it('a factory reset a browser armed does not outlive the lock', async () => {
+    const b = new Browser();
+    await b.unlock();
+    expect((await b.call('POST', '/factory-reset')).status).toBe(202);
+    await b.call('POST', '/lock');
+    const s = (await new Browser().call('GET', '/state')).body;
+    expect(s.presence).toMatchObject({ awaiting: false, result: { op: 'factory_reset', code: 'cancelled' } });
+  });
+});
+
+describe('SPEC §6: strangers cannot keep a trusted browser out by guessing', () => {
+  it('each has its own count and delay', async () => {
+    // "127.0.0.1" = the home network: a browser there is approved once with the button.
+    const home = async (cookie: string, passphrase: string) => {
+      const r = await fetch(`${base.replace('localhost', '127.0.0.1')}/api/unlock`, { method: 'POST', headers: cookie ? { Cookie: cookie } : {}, body: JSON.stringify({ passphrase }) });
+      return { status: r.status, body: (await r.json()) as Record<string, number>, kt: /kt=[0-9a-f]+/.exec(r.headers.get('set-cookie') ?? '')?.[0] ?? '' };
+    };
+    await home('', 'wrong before it was trusted');
+    const asked = await home('', PASS);
+    expect(asked.status).toBe(202);
+    await press();
+    const first = await home(asked.kt, PASS);
+    expect(first.status).toBe(200);
+    expect(first.body.failedAttempts).toBe(1); // the guess made before the browser was approved is still told
+    for (let i = 0; i < 7; i++) {
+      const r = await home('', 'a stranger guesses');
+      if (r.status === 429) await new Promise((res) => setTimeout(res, r.body.retryAfterMs + 20));
+    }
+    expect((await home('', PASS)).status).toBe(429);
+    const mine = await home(asked.kt, PASS);
+    expect(mine.status).toBe(200);
+    expect(mine.body.failedAttempts).toBeGreaterThanOrEqual(5);
+    expect((await home('', PASS)).status).toBe(429); // the stranger still waits
+  }, 20000);
+
+  it('a passphrase change does not hide the guesses made before it', async () => {
+    const b = new Browser();
+    for (;;) {
+      // The delay the test above left running ends first.
+      const r = await b.call('POST', '/unlock', { passphrase: 'not this one' });
+      if (r.status === 401) break;
+      await new Promise((res) => setTimeout(res, r.body.retryAfterMs + 20));
+    }
+    await b.unlock();
+    await new Browser().call('POST', '/unlock', { passphrase: 'a guess' });
+    expect((await b.call('POST', '/passphrase', { current: PASS, next: PASS })).status).toBe(204);
+    const next = await new Browser().call('POST', '/unlock', { passphrase: PASS });
+    expect(next.body.failedAttempts).toBe(1);
+  }, 20000);
+});
+
+describe('import (SPEC §5)', () => {
+  it('keeps rows that only look alike, and adds nothing for the same file again', async () => {
+    const b = new Browser();
+    await b.unlock();
+    const row = (password: string, notes = '') => ({ title: 'Look-alike', username: 'admin', url: '', password, notes });
+    const file = [row('first'), row('second'), row('second', 'guest network'), row('first')];
+    expect((await b.call('POST', '/entries/import', { entries: file })).body).toEqual({ added: 3, skipped: 1 });
+    expect((await b.call('POST', '/entries/import', { entries: file })).body).toEqual({ added: 0, skipped: 4 });
+    expect((await b.call('POST', '/entries/import', { entries: [row('elsewhere changed')] })).body).toEqual({ added: 0, skipped: 1 });
+    expect((await b.call('GET', '/entries')).body.entries.filter((e: { title: string }) => e.title === 'Look-alike')).toHaveLength(3);
+  });
+});

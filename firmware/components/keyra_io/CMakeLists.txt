@@ -3,7 +3,7 @@ idf_component_register(
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "src"
     REQUIRES freertos
-    PRIV_REQUIRES esp_driver_gpio esp_timer log
+    PRIV_REQUIRES esp_driver_gpio esp_driver_tsens esp_timer log
 )
 # IDF already passes -Wall -Wextra -Werror but then relaxes them globally
 # (-Wno-error=…, -Wno-unused-parameter, -Wno-sign-compare); undo that here.

@@ -2,10 +2,12 @@
 #include "keyra/io.hpp"
 
 #include <atomic>
+#include <cmath>
 #include <cstdlib>
 
 #include "button_classifier.hpp"
 #include "driver/gpio.h"
+#include "driver/temperature_sensor.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/queue.h"
@@ -36,6 +38,7 @@ struct ButtonEvent {
 };
 
 QueueHandle_t s_buttons = nullptr;
+temperature_sensor_handle_t s_temp = nullptr;  // null: no reading
 #if CONFIG_KEYRA_LED_WS2812
 led_strip_handle_t s_strip = nullptr;
 #endif
@@ -45,8 +48,6 @@ led_strip_handle_t s_strip = nullptr;
 std::atomic<uint32_t> s_ledReq{static_cast<uint32_t>(Pattern::Off)};
 std::atomic<uint32_t> s_ledSeq{0};
 std::atomic<uint8_t> s_brightness{100};
-
-uint32_t nowMs() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
 
 Pattern toPattern(Led l) {
   switch (l) {
@@ -162,11 +163,13 @@ void ioTask(void*) {
   const TickType_t period = pdMS_TO_TICKS(kTickMs) > 0 ? pdMS_TO_TICKS(kTickMs) : 1;
 
   for (;;) {
-    const uint32_t now = nowMs();
+    const int64_t nowMs = esp_timer_get_time() / 1000;
+    const uint32_t now = static_cast<uint32_t>(nowMs);
 
     const Press p = button.update(gpio_get_level(kButtonGpio) == kPressedLevel, now);
     if (p != Press::None) {
-      const ButtonEvent ev{p == Press::Short ? Button::Short : Button::Long, esp_timer_get_time() / 1000};
+      const uint32_t ago = now - button.madeAt();  // right across the 32-bit wrap too
+      const ButtonEvent ev{p == Press::Short ? Button::Short : Button::Long, nowMs - ago};
       if (xQueueSend(s_buttons, &ev, 0) != pdTRUE) ESP_LOGW(TAG, "button queue full, press dropped");
     }
 
@@ -204,6 +207,12 @@ void init() {
     abort();
   }
   initLed();
+  // Shared with the Wi-Fi driver, which ESP-IDF arbitrates. Without it nothing else changes.
+  const temperature_sensor_config_t temp = TEMPERATURE_SENSOR_CONFIG_DEFAULT(20, 100);
+  if (temperature_sensor_install(&temp, &s_temp) != ESP_OK || temperature_sensor_enable(s_temp) != ESP_OK) {
+    ESP_LOGW(TAG, "no chip temperature");
+    s_temp = nullptr;
+  }
   if (xTaskCreate(ioTask, "keyra_io", 3072, nullptr, 5, nullptr) != pdPASS) {
     ESP_LOGE(TAG, "no memory for IO task");
     abort();
@@ -222,6 +231,12 @@ bool nextButton(Button& out, int64_t& atMs, TickType_t wait) {
 void led(Led state) {
   s_ledReq.store(static_cast<uint32_t>(toPattern(state)));
   s_ledSeq.fetch_add(1);
+}
+
+std::optional<int> chipCelsius() {
+  float c = 0;
+  if (s_temp == nullptr || temperature_sensor_get_celsius(s_temp, &c) != ESP_OK) return std::nullopt;
+  return static_cast<int>(std::lround(c));
 }
 
 void brightness(uint8_t pct) { s_brightness.store(pct > 100 ? 100 : pct); }

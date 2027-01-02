@@ -4,7 +4,7 @@
 #   tools/release.sh            → release v<PROJECT_VER> from firmware/CMakeLists.txt
 #
 # Needs: ESP-IDF in the environment (. ~/esp/esp-idf-v6.0.2/export.sh), `gh`
-# logged in, a clean tree pushed to origin, a "## [<version>]" section in
+# logged in, a clean tree at origin/main, a "## [<version>]" section in
 # CHANGELOG.md (its text becomes the release notes; the top of it is what
 # Keyra shows in Settings → Firmware update), and the signing key (see
 # tools/sign_release.sh). Every Keyra signed with that key can then install it
@@ -21,14 +21,24 @@ cd "$root"
 version=$(sed -n 's/^set(PROJECT_VER "\(.*\)")$/\1/p' firmware/CMakeLists.txt)
 tag="v$version"
 [ -n "$version" ] || { echo "no PROJECT_VER in firmware/CMakeLists.txt" >&2; exit 1; }
-[ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "commit your changes first" >&2; exit 1; }
+# Untracked files matter only where the build would pick them up (a component, sdkconfig.defaults.esp32s3).
+clean() { [ -z "$(git status --porcelain --untracked-files=no)$(git ls-files --others --exclude-standard firmware)" ]; }
+clean || { echo "commit your changes first (and no untracked files in firmware/)" >&2; exit 1; }
 [ -n "${IDF_PATH:-}" ] || { echo "Activate ESP-IDF first" >&2; exit 1; }
 [ "$(git -C "$IDF_PATH" describe --tags --dirty)" = v6.0.2 ] || {
   echo "Use a clean ESP-IDF v6.0.2 checkout for a signed release" >&2
   exit 1
 }
 git fetch -q origin
-[ "$(git rev-parse HEAD)" = "$(git rev-parse '@{u}')" ] || { echo "push first: HEAD is not on origin" >&2; exit 1; }
+commit=$(git rev-parse HEAD)
+[ "$commit" = "$(git rev-parse origin/main)" ] || { echo "HEAD is not origin/main: release what was merged and passed CI" >&2; exit 1; }
+[ "$(gh run list --workflow ci.yml --commit "$commit" --status success --json databaseId --jq length)" != 0 ] || {
+  echo "CI has not passed on $commit: wait for it (gh run watch)" >&2
+  exit 1
+}
+# GitHub ignores --target for a tag that exists: the release would name other source than it was built from.
+tagged=$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}" | tail -n 1 | cut -f 1)
+[ -z "$tagged" ] || [ "$tagged" = "$commit" ] || { echo "$tag already exists on another commit ($tagged)" >&2; exit 1; }
 if gh release view "$tag" >/dev/null 2>&1; then echo "$tag is already released" >&2; exit 1; fi
 
 notes=$(mktemp)
@@ -52,6 +62,17 @@ built=$(python3 -c "import json;print(json.load(open('$out/project_description.j
 [ "$built" = "$version" ] || { echo "built $built, expected $version" >&2; exit 1; }
 python3 tools/check_release.py devkitc1 "$out/sdkconfig"
 tools/sign_release.sh "$out"
+# A Keyra installs only what its own firmware's key signed. Another key (a test one left in
+# KEYRA_SIGNING_KEY) would be refused by every Keyra and would lock new ones to that key.
+signer() { python -m espsecure signature-info-v2 "$1" | grep 'Public key digest'; }
+gh release download --pattern keyra-firmware.bin --output "$dist/previous"
+ours=$(signer "$out/keyra-signed.bin")  # an unreadable signature stops here (set -e), it never compares equal
+theirs=$(signer "$dist/previous")
+[ "$ours" = "$theirs" ] || {
+  echo "signed with another key than the latest release: Keyras would refuse this update" >&2
+  exit 1
+}
+rm "$dist/previous"
 # shellcheck disable=SC2086 # word splitting is the list of ids
 tools/build_boards.sh $others
 
@@ -74,8 +95,10 @@ After that, update from Settings → Firmware update.
 OFFSETS
 (cd "$dist" && shasum -a 256 ./*.bin > SHA256SUMS)
 
+# The builds take long enough for someone to edit or switch branches in this folder.
+[ "$(git rev-parse HEAD)" = "$commit" ] && clean || { echo "the checkout changed during the build: start again" >&2; exit 1; }
 node tools/provenance.mjs "$dist" "$tag"
-gh release create "$tag" --target "$(git rev-parse HEAD)" --title "Keyra $version" --notes-file "$notes" \
+gh release create "$tag" --target "$commit" --title "Keyra $version" --notes-file "$notes" \
   "${assets[@]}" "$dist/bootloader.bin" "$dist/partition-table.bin" \
   "$dist/ota_data_initial.bin" "$dist/flash-offsets.txt" "$dist/boards.json" "$dist/SHA256SUMS" "$dist/provenance.json"
 echo "released $tag"

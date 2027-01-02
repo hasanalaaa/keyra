@@ -5,7 +5,7 @@
 //    "iv":"<b64 12 bytes>","data":"<b64 ciphertext||tag16>"}
 //
 // data = AES-256-GCM(key = PBKDF2-HMAC-SHA256(backupPass, salt, iter, 32 bytes),
-//                    iv, no AAD, plaintext):
+//                    iv, no AAD, plaintext); files of 0.3.3 to 0.4.7 differ, see gcm_blocks.hpp:
 //   v3:    {"entries":[entry,…],
 //           "passkeys":{"keys":["<b64 32 bytes>",…],      (≤ 4, distinct; [0] wraps new credentials)
 //                       "records":["<b64>",…],             (≤ 50 opaque keyra_fido records, ≤ 1 KiB)

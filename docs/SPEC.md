@@ -124,7 +124,7 @@ Status init();                                   // mount storage, load meta
 bool   initialized();
 bool   unlocked();
 Status setup(const std::string& passphrase);     // creates meta + empty vault, leaves it unlocked
-Status unlock(const std::string& passphrase, uint32_t* retryAfterMs);
+Status unlock(const std::string& passphrase, uint32_t* retryAfterMs, bool trusted = false);  // trusted: §6
 void   lock();                                   // wipes keys + decrypted entries
 Status list(std::vector<Entry>& out);            // passwords/totp included; callers strip
 Status get(uint32_t id, Entry& out);
@@ -162,7 +162,7 @@ namespace keyra::io {
 enum class Button { Short, Long };
 enum class Led { Off, Locked, Idle, Pending, Typing, Success, Error, AwaitPresence, Setup, Pairing, Fido };
 void init();                                   // LED + button task
-bool nextButton(Button& out, int64_t& atMs, TickType_t wait); // event queue, stamped
+bool nextButton(Button& out, int64_t& atMs, TickType_t wait); // event queue; atMs: when it was made (§5)
 void led(Led state);
 bool bootPinHigh();                            // for safe restarts (true when GPIO0 is not the button)
 }
@@ -230,25 +230,26 @@ Conventions
 | POST `/api/setup` | none, only if !initialized | `{passphrase, wifiPassword, deviceName?}` → 202 `{awaiting:"button", expiresIn}`; completes when the button is pressed (watch `state.presence` / `state.initialized`). passphrase 10–128 chars; wifiPassword 8–63 printable ASCII and ≠ `keyra1234`. The client then calls unlock. AP restarts with the new password ~3 s after commit. |
 | POST `/api/unlock` | none | `{passphrase}` → 200 `{csrf, failedAttempts, nvsReset?}` (§15, below) / 401 `{error:"wrong", retryAfterMs}` / 429 `{error:"rate_limited", retryAfterMs}` / 202 trust the browser first (§8.2) |
 | POST `/api/lock` | session | → 204 |
-| GET `/api/entries` | session | → `{entries:[{id,title,url,username,favorite,hasPassword,hasTotp,hasSequence,updated,lastUsed,burnAfter}]}` (no secrets) |
+| GET `/api/entries` | session | → `{entries:[{id,title,url,username,favorite,hasPassword,hasTotp,hasSequence,updated,lastUsed,burnAfter}], damaged?:{files, accounts?}}` (no secrets; `damaged`: accounts missing from the list because their stored data is damaged, §6.1; `accounts` left out when their number cannot be told) |
 | GET `/api/entries/{id}` | session | → the entry with `hasPassword`, `hasTotp`, `hasSequence`, `hasNotes`; `password`, `totp`, `notes`, old passwords and `sequence` only when `revealed` (only with `protectReveal` off, §12.3) |
 | POST `/api/entries/{id}/reveal` | session | → 200 the revealed entry, or 202 press first, then the same call once more (§12.3, §12.5b); 409 `entry_changed` when the account was edited between the request and the call that uses the press |
 | POST `/api/entries` | session | entry (no id) → 201 `{id}` |
-| PUT `/api/entries/{id}` | session | partial entry → 200 `{id}`. With `protectReveal` on, a body with `password` (whatever its value) also needs what a reveal needs: this session was shown this version of the account (a used `…/reveal` press), or else 202 `{awaiting:"button", op:"reveal", …}` and the same PUT once more after the press; 409 `entry_changed` as for reveal. Otherwise the vault's history would tell a session whether a guessed password was right (§9.3) |
+| PUT `/api/entries/{id}` | session | partial entry → 200 `{id}`, or at once 500 `corrupt` with nothing changed for an account stored beside damaged data (§6.1; DELETE too). With `protectReveal` on, a body with `password` (whatever its value) also needs what a reveal needs: this session was shown this version of the account (a used `…/reveal` press), or else 202 `{awaiting:"button", op:"reveal", …}` and the same PUT once more after the press; 409 `entry_changed` as for reveal. Otherwise the vault's history would tell a session whether a guessed password was right (§9.3) |
 | DELETE `/api/entries/{id}` | session | → 202 `{awaiting:"button", op:"delete_entry", expiresIn, cancel}` (404 if unknown, 409 `busy` §12.5a); the press removes it (only if still unlocked and still there, else `failed`) |
-| POST `/api/entries/import` | session | `{entries:[…≤50]}` → `{added, skipped}` (duplicate = same title+username+url) |
+| POST `/api/entries/import` | session | `{entries:[…≤50]}` → `{added, skipped}`. Each account in the vault stands for at most one row with the same title, username and url, the surest first (same contents, then a password it has or had, then the name alone); that row is skipped, as is one that repeats an earlier row in everything. The others are added: rows that only look alike are different accounts. The comparison is per request, so a client sends look-alike rows together |
 | GET `/api/entries/{id}/totp` | session | → `{code, period, remaining}` / 409 `no_time` / 404 |
 | POST `/api/type` | session | `{id, what:"username"\|"password"\|"both"\|"totp"\|"sequence", submit?, target?, switchLang?}`, `{text, repeat?, separator?}` (§9.2), `{test:true}` or `{probe:true}` (§10.3) → 202 `{pending, requestId}`; replaces this session's own pending item, 409 `busy` while another session's waits (§12.5a). An entry action types the version of the account it was armed for: edited before the press (by anyone), it types nothing and ends `entry_changed` |
 | POST `/api/type/cancel` | session | optional `{requestId}` (§12.6a; no body as before) → 204 when it withdrew this session's own waiting action or one an access token or tap tag armed — with `requestId` only that very action; 409 `superseded` when that request had been replaced by a newer one; 409 `not_cancelled` otherwise (another session's action stays armed) |
 | GET `/api/settings` | session | → `{deviceName, wifiSsid, autoLockMin, keyDelayMs, bothSeparator:"tab"\|"enter", submitAfterBoth:bool, ledBrightness, bleEnabled, output, bleConnect, protectReveal, passkeysInBackup, lockOnUsb, lockOnBle, lastBackupAt, homeWifi:{enabled, ssid}, apMode, osUsb, layoutUsb, layoutBle, bothSequence}` |
 | PUT `/api/settings` | session | partial of the above (+ optional `wifiPassword`; `homeWifi` goes through `/api/wifi/home`, `lastBackupAt` is set by backups) → 200 settings. Changing `wifiSsid`, sending `wifiPassword` (also the current one: the answer never says whether a guess was right), turning `protectReveal` off or `passkeysInBackup` on (op `passkeys_backup_on`), requires presence → 202 `{awaiting:"button"}` |
 | POST `/api/passphrase` | session | `{current, next}` → 204 / 401 `{error:"wrong", retryAfterMs}` / 429 `rate_limited` |
-| POST `/api/backup` | session | `{passphrase}` (≥12 chars) → 200 `application/json` attachment `keyra-backup-YYYYMMDD.json` (format v3; carries the passkeys when the `passkeysInBackup` setting is on, §11) |
+| POST `/api/backup` | session | `{passphrase, partial?}` (≥12 chars) → 200 `application/json` attachment `keyra-backup-YYYYMMDD.json` (format v3; carries the passkeys when the `passkeysInBackup` setting is on, §11). Refused before the press and before any of the file: 500 `corrupt` while a damaged account (§6.1) or passkey would be missing from it, unless `partial:true` accepts that (then `keyra-backup-partial-YYYYMMDD.json`, and `lastBackupAt` stays); 507 `full` when it would not fit a restore request (8 MiB, 16 KiB of it kept for the rest of the request) |
 | POST `/api/restore` | session | `{passphrase, backup:<object>, mode:"merge"\|"replace"}` → 202 `{awaiting:"button", op:"restore", …}`: both modes are committed by the press (a merge can overwrite accounts and add passkey keys and records); 409 `passkeys_full` when the passkeys would not fit (§11), 401 `wrong` / 400 `invalid` at once, before the press. A merge no longer answers 200 `{added, updated, passkeys}` (it did before the October 2026 review); the activity log keeps the count |
 | POST `/api/factory-reset` | none while the vault is locked (must work when the passphrase is forgotten); session + CSRF while it is unlocked (401 `session_required` otherwise) | → 202 `{awaiting:"button"}`; on button press: wipe vault + settings, restart into setup. One armed without a session is withdrawn (`cancelled`) by the next right passphrase or recovery key, and never wipes an unlocked vault |
 
 `Pending` = `{kind:"type", id, title, what, submit, expiresIn, target, preview?, part?, parts?}` (expires after
 **60 s**; `preview`/`part`/`parts` for sequences, §10.4). `Result` = `{ok:bool, code:"typed"|"cancelled"|"expired"|"no_usb"|"no_host"|"host_changed"|"unsupported_char"|"entry_changed"|"failed", at:ms_ago, title?, what?}`
+`presence.by` (session only) = the name of the access token whose request waits (§17).
 (`entry_changed`: the account was edited after the action was armed — the
 vault keeps a revision of each entry in RAM only, nothing stored — so the
 press typed nothing; for a sequence, at whichever part it noticed).
@@ -261,6 +262,12 @@ Routes added after v1.0, described in their sections: `/api/ble`, `/api/ble/pair
 `/api/update`, `/api/update/check|download|apply` (§14); `/api/activity` (§15);
 `/api/tokens[/{id}]`, `/api/agent/…` (§17); `/api/tags[/{id}]`, `/api/tag/tap|status`
 and the page `GET /t/…` (§18).
+
+`GET /api/state` with a session also carries:
+- `device.tempC`: the chip's temperature in whole °C, from the ESP32-S3's own
+  sensor (within about 2 °C; absent when it gives no reading). The chip, not the
+  room or the case.
+- `presence.by`: the name of the access token whose request waits (§17).
 
 Settings storage reset (NVS, `main.cpp` `initNvs`):
 - Settings, Bluetooth bonds, trusted browsers, the unlock-failure count and the
@@ -283,6 +290,20 @@ Settings storage reset (NVS, `main.cpp` `initNvs`):
     `Keyra-XXXX` / `keyra1234`), Bluetooth pairings, trusted browsers, the U2F
     attestation key (a new one is made; sign-ins are unaffected).
 
+Vault storage unavailable (`GET /api/state` → `storageReady:false`, with
+`initialized:false`): the vault's flash could not be read at boot, or what is
+there is not a vault this firmware can open. Setup answers 503 `storage`.
+- Nothing is erased or retried by itself. Trying again is a restart (unplug and
+  plug in): it starts from the flash driver up, and the cause may have passed.
+  The web app says that first, and goes on by itself when the vault opens.
+- `POST /api/factory-reset` works as on a locked vault: no session, and the same
+  press. It erases every place the vault could be (§6.1), also one that could
+  not be read at this boot, so nothing comes back after it.
+- A vault flash that no longer takes writes is not this state by itself: the
+  vault opens (the unlock counter is in NVS), and accounts can be read, typed
+  and backed up. Files of a write or restore that never finished are then left
+  where they are.
+
 Restore (`/api/restore`):
 - The backup passphrase and the file are checked before anything changes, and
   for both modes before the press is requested (401 `wrong` / 400 invalid / 409
@@ -297,7 +318,12 @@ Restore (`/api/restore`):
   leaves either every old entry or every restored one, never a mix; an
   interrupted commit is finished at the next boot or unlock.
 - `merge` matches an entry by id (only when title, username and url agree too)
-  or else by title, username and url. The copy with the newer `updated` wins,
+  or else by title, username and url. Each account in the vault matches at most
+  one of the backup's, so accounts that are alike in all three are all kept: the
+  ones left over are added, and the same backup again adds nothing. Among alike
+  accounts the surest pairs are made first: the same id, then unchanged since
+  the backup (`updated` and password, or the same contents), then the same `created` or a password in
+  common (old ones included), then any. The copy with the newer `updated` wins,
   so an old backup never overwrites a newer local edit (a tie keeps the local
   one, and is not counted in `updated`). When the backup wins and changes the
   password, the local password goes into the entry's history (§9.3). The same
@@ -305,11 +331,15 @@ Restore (`/api/restore`):
 
 Button semantics (owned by `keyra_api/actions`):
 - Short press: if a presence op is awaiting → approve it; else if a type action is pending → run it (one-shot); else no-op (LED blink).
+- A short press counts from the moment the finger goes down: it answers only
+  what was already waiting then, never a request that appeared while it was
+  held. A long press counts when it is recognised (1.5 s), so it also cancels
+  or locks whatever appeared meanwhile.
 - Long press: cancel presence op / pending action; if nothing pending and unlocked → lock.
   While a FIDO request waits the first one only refuses it; another within 30 s does the above too.
 
 Captive / connectivity (owned by `keyra_net` + static handler): answer OS probes as **online** so phones connect normally and no sheet appears:
-`/hotspot-detect.html`, `/library/test/success.html` → Apple "Success" HTML; `/generate_204`, `/gen_204` → 204; `/connecttest.txt` → `Microsoft Connect Test`; `/ncsi.txt` → `Microsoft NCSI`; `/success.txt` → `success`. Requests whose `Host` is not the device (IP or `keyra.local`) get a tiny 302 to `http://keyra.local/`. DNS answers every A query with 192.168.4.1 (AAAA → empty).
+`/hotspot-detect.html`, `/library/test/success.html` → Apple "Success" HTML; `/generate_204`, `/gen_204` → 204; `/connecttest.txt` → `Microsoft Connect Test`; `/ncsi.txt` → `Microsoft NCSI`; `/success.txt` → `success`. Requests whose `Host` is not the device (IP or `keyra.local`) get a tiny 302 to `http://keyra.local/`. DNS answers every A query with Keyra's own Wi-Fi address (192.168.4.1 unless it had to move, §8.2; AAAA → empty).
 
 Static: `GET /` → `index.html` (gzip, `Cache-Control: no-cache`); `/assets/<name>-<hash>.js|.css|.woff2` from `assets.pack` (gzip except the font, `Cache-Control: public, max-age=31536000, immutable`: a new build gives new names, and screens other than the list load on first use); `/manifest.webmanifest`, `/icon-*.png`, `/apple-touch-icon.png` (long cache).
 
@@ -323,6 +353,12 @@ Static: `GET /` → `index.html` (gzip, `Cache-Control: no-cache`); `/assets/<na
   bucket files in the 16 MB tail (§6.1). Writes are atomic (temp file + rename on LittleFS).
 - Unlock attempts: failure counter persisted in NVS **before** the KDF runs;
   delay = 0 for the first 4 failures, then 2^(n-4) s capped at 15 min.
+  Attempts from a trusted browser (a valid `kt` cookie, §8.2: unlock, recovery
+  key, changing the passphrase) have a counter (NVS `fail_trusted`) and a delay
+  of their own on the same schedule, so a stranger's guesses never delay them.
+  All trusted browsers share that one. A right passphrase from anywhere resets
+  both counters; from a trusted browser it leaves a delay the others are
+  waiting out as it is.
 - RAM: decrypted entries only while unlocked; keys and plaintext buffers are
   zeroised on lock (`mbedtls_platform_zeroize`). Auto-lock after idle
   (default 15 min, setting 1–120), and immediately on factory reset.
@@ -358,33 +394,69 @@ Measurements and the reasoning: docs/research/CAPACITY.md.
   `u8 version=1 | u32 count | count × (u32 id | u32 len | record[len])` (LE),
   each record exactly the bytes `e/<id>.bin` would hold, ids non-zero,
   ascending and in their bucket. An entry write rewrites its bucket (temp file
-  + rename); a bucket that does not parse fails the unlock (`corrupt`) and is
-  never rewritten. A replace-restore stages whole buckets (`b/<kk>.new`) under
+  + rename). A replace-restore stages whole buckets (`b/<kk>.new`) under
   the same `restore.commit` marker; finishing it removes the buckets none of
   the listed ids fall in and renames the staged ones. `vault.home` =
   `"KYRH" | u8 1 | u8 n | firmware version[n]` marks the filesystem as the
   vault in layout 2 and names the firmware that moved it; `old.erased` says
   the partition has been dealt with.
+- **Damaged accounts** (both layouts). An account file, a bucket or a record in
+  one that was read whole but does not authenticate or decode does not keep the
+  owner out of the rest (up to 0.4.7 it failed the unlock):
+  - A read, memory or crypto error is not damage: it still fails the unlock. So
+    does a vault of which no account opens (`corrupt`: a wrong key or a lost
+    filesystem). For that reason the last account that opens cannot be deleted
+    while another is damaged, by hand or by its last use (§16).
+  - The damaged file is kept byte for byte: only a replace-restore, a factory
+    reset or a new setup writes, renames or removes it. In layout 2 that is the
+    whole bucket: its other accounts are listed, typed and backed up, but
+    changing or deleting one is refused (`corrupt`, nothing changed); moving it to
+    another bucket would need a new id. One with a typing limit (§16) is not typed
+    either, since the use could not be counted. New accounts get ids of other buckets
+    (in layout 1, other ids).
+  - It counts toward the limit: one per account, or 40 (the share of a full
+    vault) for a bucket that does not say how many it holds.
+  - The owner is told (`GET /api/entries` → `damaged`, §5), and a backup that
+    would miss something has to be accepted (`partial`, §5). Nothing in the file
+    says so: every reader of format v3 refuses members it does not know there.
+  - A merge works and leaves the file alone: a lost account comes back under a
+    new id, and a newer copy of one that cannot be changed comes in beside it.
+    A replace clears the damage in its one commit. After a merge, a partial
+    backup restored with replace keeps everything that opens.
 - **The move** (`vault::migrate`, at boot in `main.cpp` before anything else
   uses the vault, only when the running image is `ESP_OTA_IMG_VALID`, so no
-  rollback can return to a firmware that cannot see it): (1) list every file
-  in the partition (root, `e/`, `f/`); refuse if anything is in flight; (2)
+  rollback can return to a firmware that cannot see it). It does not start
+  while the last unlock found a damaged account (NVS mark `damaged`, namespace
+  `keyra_v`, u32 1, cleared by an unlock or restore that finds none): (1) list
+  every file in the partition (root, `e/`, `f/`); refuse if anything is in flight; (2)
   format (erase) the tail; (3) copy every file as it is and every entry into
-  its bucket, reading each back at once; (4) read every file back again and
+  its bucket, reading each back at once (one too short or of an unknown version
+  ends the move here and sets `damaged`); (4) read every file back again and
   check the tail holds exactly these; (5) write `vault.home` (temp + rename):
   the single commit; (6) in the partition, write a tombstone `meta.bin`
   (`"KYR1" | 0x7f | "moved"`), erase every sector, write the tombstone again,
   then `old.erased` on the tail. Ciphertext only: no passphrase. Before (5)
   the partition is the vault and nothing in it has changed; a cut or error
-  leaves it so, and the next boot starts over. After (5) the tail is the
+  leaves it so, and the next boot starts over. What only the key can tell and no
+  unlock has met moves byte for byte like the rest. After (5) the tail is the
   vault; step (6) is redone at every boot until `old.erased` exists, before
   anything writes to the tail. Stale ciphertext must not survive: the DEK never
   changes and would open entries deleted since.
+- **A partition that cannot be erased** (it takes no more writes) does not keep
+  the moved vault shut. It still holds a copy that looks like the vault, so
+  before the tail is used NVS gets the mark `moved` (namespace `keyra_v`, u32 1,
+  written only in this case, never cleared), which counts as the tombstone.
+  Every boot tries step (6) again. If NVS cannot be written either, the vault
+  stays closed (storage unavailable, §5) with nothing changed. A factory
+  reset then erases the tail, but not that copy: it stays in the
+  partition, encrypted under the old passphrase, until an erase works.
 - **Choosing at boot:** the tail mounts and has `vault.home` → it is the vault.
-  Otherwise, a tombstone in the partition means the tail was lost (or a
-  factory reset was cut short): `corrupt`, and only a factory reset goes on
-  (it erases both regions and starts an empty vault in the tail). Otherwise
-  the partition is the vault.
+  Otherwise, a tombstone in the partition, or `moved` in NVS, means the tail was
+  lost (or a factory reset was cut short): `corrupt`, and only a factory reset
+  goes on (it erases both regions and starts an empty vault in the tail).
+  Otherwise the partition is the vault. A factory reset of a vault in the
+  partition also erases a tail that did not mount at this boot, and starts over
+  in the tail when the partition cannot be erased.
 - **Going back.** The updater refuses images older than the firmware named in
   `vault.home` (`downgrade`, §14). An older firmware that boots anyway (the
   other OTA slot, if the current image became unbootable) finds only the
@@ -435,6 +507,16 @@ the same "prepare → press the button" flow. USB stays the default.
   may renew them without a press. The old bond is saved first and restored if
   the link ends before the renewal stores a new one (`restoreBondIfLost`). A
   host without the old keys is refused outside the window.
+- **No host takes another's bond** (`policy.hpp`). Inside the window a bonded
+  host without its old keys may pair again only when it connects from a private
+  address that its bond's identity key resolves (phones and tablets do). One
+  that connects from its plain address, which anyone in range can copy, is let
+  go: forget it in the app first, then pair it. And the identity a host names
+  at the end of a pairing is checked before NimBLE stores the keys under it
+  (`mayTakeIdentity`): it may not be the address of any other bonded host,
+  whatever its type, and a host renewing its keys must come back as itself.
+  Otherwise nothing is stored, the link is ended, the other host's bond, name
+  and subscriptions stay, and the window stays open. One renewal at a time.
 - **Connect on demand (default).** Setting `bleConnect` `"on_demand"|"always"`.
   An iPhone/iPad hides its on-screen keyboard while any Bluetooth keyboard is
   connected, so by default Keyra neither advertises nor holds a link while idle:
@@ -509,8 +591,20 @@ Wi-Fi.
 - API (session):
   - `GET /api/wifi/scan` → `{networks:[{ssid, rssi, secure, channel}]}` (sorted by rssi, hidden/empty SSIDs dropped; the scan may stall the AP for ~2 s)
   - `PUT /api/wifi/home` `{enabled, ssid?, password?}` → 202 presence op
-  - `GET /api/state` → `net:{ap:{on, ssid, clients}, home:{enabled, connected, ssid, ip, rssi, error, lastReason, drops, channel?}|null, via:"ap"|"home"}` (`via` = how this request arrived). Diagnostics (0.4.3+): `lastReason` = ESP-IDF `wifi_err_reason_t` of the last failed join or lost link since boot (0 = none; e.g. 201 not found, 15/204 handshake timeout, 200 beacon timeout), `drops` = times a working link was lost since boot, `channel` = the home channel while connected.
-- **Rejoining.** Keyra alone decides when to join: 2 s after a failure, doubling up to 30 s while the network is missing, the link was lost or a join timed out (a router or mesh node rebooting is rejoined within 30 s of coming back), and up to 2 min after the network refused the password. A join gets 30 s for the scan and association, then 12 s from the association for DHCP. An access point that lets Keyra associate but gives no address in that time (a mesh node passing no traffic) is avoided for 10 min: the next join names the strongest other access point of the same network. 802.11v is on, so a mesh can steer Keyra to a closer node (802.11k is off: its beacon-report scans steal airtime). With home Wi-Fi on, Keyra transmits at up to 17 dBm (13 dBm with only its own AP, to spare weak USB ports); its own AP uses 20 MHz.
+  - `GET /api/state` → `net:{ap:{on, ssid, ip, clients}, home:{enabled, connected, ssid, ip, rssi, error, lastReason, drops, channel?}|null, via:"ap"|"home"}` (`via` = how this request arrived; `ap.ip` = the address of Keyra's own Wi-Fi, below; like `ap.ssid` it is `""` for a client with no session on the home network). Diagnostics (0.4.3+): `lastReason` = ESP-IDF `wifi_err_reason_t` of the last failed join or lost link since boot (0 = none; e.g. 201 not found, 15/204 handshake timeout, 200 beacon timeout), `drops` = times a working link was lost since boot, `channel` = the home channel while connected.
+- **Rejoining.** Keyra alone decides when to join: 2 s after a failure, doubling up to 30 s while the network is missing, the link was lost or a join timed out (a router or mesh node rebooting is rejoined within 30 s of coming back), and up to 2 min after the network refused the password. A join gets 30 s for the scan and association, then 12 s from the association for DHCP. An access point that lets Keyra associate but gives no address in that time (a mesh node passing no traffic) is avoided for 10 min: the next join names the strongest other access point of the same network. The same happens to a working link that loses its address (the lease ends and no new one comes for 2 min). 802.11v is on, so a mesh can steer Keyra to a closer node (802.11k is off: its beacon-report scans steal airtime). With home Wi-Fi on, Keyra transmits at up to 17 dBm (13 dBm with only its own AP, to spare weak USB ports); its own AP uses 20 MHz.
+- **Own address (`keyra_net/src/addr.hpp`, `ApAddress`).** Keyra's own Wi-Fi is
+  192.168.4.1/24. When the home network's subnet (whatever its mask) or one of
+  its DNS servers lies in there, what Keyra sends to them ends up on its own
+  Wi-Fi instead, and time and updates stop. Keyra then moves its own Wi-Fi
+  to the first of 192.168.74.1, 172.29.74.1, 10.74.74.1 (/24) that is clear of
+  the home network. It waits for phones on its own Wi-Fi to leave first, at most
+  5 min while the home link is up; phones still there are disconnected once and
+  rejoin with a new address. `http://keyra.local` keeps working throughout;
+  `http://192.168.4.1` does not while moved. Keyra goes back to 192.168.4.1
+  when the home network no longer needs it gone and no phone is on its Wi-Fi,
+  and at every restart. Nothing is stored. The captive DNS, the Host and
+  `Origin` checks and `via` use the current address.
 - mDNS `keyra.local` + `_http._tcp` on both interfaces. The Host check accepts
   `keyra.local`, the AP IP and the current home IP. The catch-all DNS and the
   captive-probe answers apply only on the AP.
@@ -683,7 +777,7 @@ outside the scope → 404. The 202 answer carries `mode:"create"|"update"`.
    the listener accepts it only with the same nonce and only from the address
    the user entered, passes it to the extension and the tab closes. The token
    is not kept in the web app.
-   Fallback: the token screen in Settings → Apps and agents can be copied and
+   Fallback: the token screen in Device → Apps and agents can be copied and
    pasted into the extension.
 
 **In the page.**
@@ -719,7 +813,10 @@ browser language), light and dark, Quiet Glass (DESIGN.md).
 **Privacy.** The extension stores the address, the token and its own
 settings (`storage.local`). A password typed into a page is held only in the
 service worker's memory between submit and Save/Not now (at most 2 minutes)
-and sent once to `/api/agent/save`. Matching sends only the host; Save sends
+and sent to `/api/agent/save` only when the user chooses Save. It stays there
+until Keyra has saved it, so that a missed press or a refusal can be tried
+again: at most 2 minutes more, and gone at once when the card is closed or
+cancelled. Matching sends only the host; Save sends
 the URL's origin, not its path or query.
 
 ## 10. v1.3 — Keyboard layouts and input languages
@@ -761,6 +858,15 @@ part. Every part stays owned by the session that armed the sequence (§12.5a):
 only it may replace or cancel a waiting part, another session gets 409 `busy`,
 and a part that is typing when its session ends (lock, trusted browser
 removed) arms no next part. Settings `bothSequence` replaces the built-in "Both" order.
+
+All parts go to the computer the first one was typed into. A USB sequence is
+bound to that USB connection (§12.4): unplugged, asleep or swapped while a part
+is typed or waits, it ends `host_changed`, whatever is plugged in next. Within
+a part (and within "Both", text typed twice, and the Enter after it) Keyra asks
+before every key or field whether it is still unlocked and on that computer
+(`actions::Machine::mayGoOn`); if not, nothing more is typed anywhere and the
+result is `cancelled` (locked) or `host_changed` / `no_host`. On a lock, a field
+already being typed is finished first.
 
 ### 10.5 Host system and input language
 
@@ -805,11 +911,24 @@ Design, key formats and honest limits: [FIDO.md](FIDO.md). Contract points:
 - **Button.** While a FIDO request waits (`fido::awaitingTouch()`), the actions
   task routes presses there before the pending-action machine: short = approve,
   long = refuse. The LED shows `Led::Fido`. Requests need the vault unlocked
-  (they wait ≤ 30 s for it) and a press within 30 s.
+  (they wait ≤ 30 s for it) and a press within 30 s. While Keyra is locked
+  nothing can be signed, so a short press goes to a waiting `trust_browser`
+  or `setup` instead, and the LED shows that one. Never to a `factory_reset`:
+  it keeps waiting, because a press meant for a website must not erase.
+  Only a GetAssertion with
+  `up:false` is answered without a press, signed by a throwaway key, and only about
+  the credential IDs in its `allowList` (how platforms filter their lists).
+  Without a list it is refused (`CTAP2_ERR_UNSUPPORTED_OPTION`) unless it
+  carries a valid `pinAuth`: it would list the passkeys of any site.
 - **Vault.** Passkey records `f/<id>.bin` (AES-256-GCM with the DEK, AAD
   `"keyra/f/v1/<id>"`, ≤ 50, ≤ 1 KiB each) and `fido.bin` (the wrapping keys:
   v1 a salt, v2 an encrypted list of ≤ 4 keys; `keyra_vault/src/core/vault_core.hpp`);
-  `vault::passkey*` in `keyra/vault.hpp`. The security key PIN record
+  `vault::passkey*` in `keyra/vault.hpp`. A record that does not open (damaged,
+  or a format this firmware does not know) is left out: the others work, it is
+  never written over, counts towards the 50, and a backup with passkeys has to be
+  accepted without it (`partial`, §5). A record
+  that could not be *read* is an error instead, and stops passkey requests and
+  backups with passkeys. The security key PIN record
   `fidopin.bin` (AES-256-GCM with the DEK, AAD `"keyra/fidopin/v1"`: version,
   retries, LEFT(SHA-256(PIN), 16); `vault::fidoPin*`), removed by
   authenticatorReset and setup, kept by restores, not in backups.
@@ -831,6 +950,12 @@ Design, key formats and honest limits: [FIDO.md](FIDO.md). Contract points:
   anything, a restore with passkeys raises the counter reservation to the
   backup's counter + 1000 + 1024; if that cannot be saved it fails with nothing
   changed (500 `storage`, or the press ends `failed`). Credentials keep BE = BS = 0.
+- **Backup files of 0.3.3 to 0.4.7** are v3 in everything but the cipher. ESP-IDF's AES driver starts a new key
+  stream block at every piece it is given and pads each piece in the seal's hash, and the exporter gave it pieces of
+  any length: the opening `{"entries":[`, each account with the comma before it, `]`, the passkeys member and `}`.
+  Such a file is not standard AES-GCM, and no released version could restore it. `gcm_blocks.hpp` now gives the
+  driver whole blocks, so new files are standard; the restore tells the old form by its first bytes
+  (`OldPieces::recognises`), reads it with the same pieces and checks its seal as strictly.
 - **Counter** ([FIDO.md](FIDO.md#keys-and-storage)). NVS holds the last value
   issued; the vault record `fidoctr.bin` (AES-256-GCM with the DEK, AAD
   `"keyra/fidoctr/v1"`, plaintext u32 LE, absent = none) holds a reservation R,
@@ -842,7 +967,8 @@ Design, key formats and honest limits: [FIDO.md](FIDO.md). Contract points:
   a record that does not open stops signing rather than guess.
 - **API** (session):
   - `GET /api/fido` → `{passkeys:[{id, rpId, userName, displayName, created}], max:50,
-    pinSet, pinRetries}` (newest first; `created` unix seconds, 0 = unknown;
+    pinSet, pinRetries}` (newest first; `created` unix seconds, 0 = unknown; an
+    unreadable record has an empty `rpId`, so that it can be seen and deleted;
     `pinRetries` 0-8, 8 when no PIN is set, null when the PIN record cannot be read)
   - `DELETE /api/fido/{id}` → 202 `{awaiting:"button", op:"delete_passkey", expiresIn, cancel}`
     / 404 `not_found`; the press removes it (only if still unlocked and still there) (§12.3)
@@ -861,7 +987,7 @@ Version 1 files migrate on the next unlock.
   `GET /api/recovery` → `{enabled, created}`; `POST /api/recovery` → the key
   (shown once, then wiped on the device); `DELETE /api/recovery` → 204. Both
   changes need a press (§12.3).
-- Forgotten passphrase: `POST /api/unlock/recovery {key (40 hex), next}` (no
+- Forgotten passphrase: `POST /api/unlock/recovery {recoveryKey (40 hex), next}` (no
   session, throttled like a wrong passphrase) sets a new passphrase and
   unlocks. The recovery key stays valid.
 - The web app prints a recovery kit (the key in Crockford base32 with a typo
@@ -906,7 +1032,8 @@ reset, trusting a browser) belong to nobody: they never replace anything and
 nothing replaces them. The cancel token comes back with the arming answer.
 
 An item lives no longer than the session that armed it. Lock ends every
-session and drops their items; a session that ends on its own — its trusted
+session and drops their items (a factory reset a signed-in browser asked for
+too); a session that ends on its own — its trusted
 browser removed (§8.2), or the least recently used one pushed out by a fifth
 browser — has its waiting item withdrawn (`cancelled`). A slow request (unlock
 aside: restore, backup, passphrase change, Wi‑Fi scan, update) waits in a
@@ -914,8 +1041,8 @@ queue; before it runs it checks again that its session is live and the vault
 not locked or unlocked anew meanwhile, else 401 `locked` and nothing changes.
 
 The security key (§11) gets the same care: a FIDO request remembers when it
-began, and a press made before that (one that waited in the button queue)
-neither approves nor refuses it.
+began, and a press made before that (the finger was already down, or it waited
+in the button queue) neither approves nor refuses it.
 
 A press grants what it was asked for, to that session only, once (§12.5b).
 
@@ -1287,7 +1414,8 @@ NFC tags build on.
 | POST `/api/agent/ble/pair` | app, extension | → 202 `{awaiting:"button", op:"ble_pair", cancel, requestId, expiresIn}` (since 0.4.2): exactly `POST /api/ble/pair` (§8.1), owned by the token: after the press Keyra is pairable for 120 s, which `targets.pairing` shows; same refusals (409 `ble_disabled`, `bonds_full`, 503 `ble_unavailable`, 409 `busy`). 403 `forbidden` for an agent token. |
 
 - **The phone sees who asked.** `state.pending` (and the 202 above) carries
-  `by: <token name>` when a token armed the action, and `host: <page host>`
+  `by: <token name>` when a token armed the action, `state.presence` the same
+  `by` while a token's save or pairing waits (session only), and `host: <page host>`
   when an extension armed a login for a page it does not match (`anyHost`).
 - **Owner.** Items a token arms belong to `token:<id>` in the §12.5a sense:
   never replaced by a browser and never replacing one; a long press, the

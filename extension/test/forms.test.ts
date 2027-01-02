@@ -44,6 +44,21 @@ describe('sign-in forms', () => {
     expect(f.current).toBe($('#p'));
   });
 
+  it.each([
+    ['placeholder "Email address"', '<input id="u" type="text" placeholder="Email address">'],
+    ['name emailAddress', '<input id="u" type="text" name="emailAddress">'],
+    ['an id with "page" in it', '<input id="u" type="text" data-testid="user" name="login-page-user">'],
+  ])('a text field is the username: %s', (_what, input) => {
+    const [f] = load(`<form>${input.replace('id="u"', 'id="u" data-u')}<input id="p" type="password"><button>Sign in</button></form>`);
+    expect(f.username).toBe($('[data-u]'));
+    expect(snapshot({ ...f, current: Object.assign($('#p'), { value: 'pw' }), username: Object.assign($('[data-u]'), { value: 'me' }) })?.username).toBe('me');
+  });
+
+  it('a street address or an age is still not a username', () => {
+    expect(load(`<form><input type="text" name="address"><input type="password"></form>`)[0].username).toBeUndefined();
+    expect(load(`<form><input type="text" placeholder="Your age"><input type="password"></form>`)[0].username).toBeUndefined();
+  });
+
   it('a page without a <form> still groups its fields', () => {
     const forms = load(`
       <header><input type="search" name="q" placeholder="Search"></header>

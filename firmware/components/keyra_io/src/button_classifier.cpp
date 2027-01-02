@@ -30,12 +30,14 @@ Press ButtonClassifier::update(bool raw, uint32_t now) {
     const bool ignored = ignorePress_;
     ignorePress_ = false;
     if (ignored || longFired_) return Press::None;
+    madeAt_ = pressedAt_;
     return (candidateSince_ - pressedAt_ < kShortMaxMs) ? Press::Short : Press::None;
   }
 
   // candidate_ too: a release that is still being debounced is not "held".
   if (stable_ && candidate_ && !ignorePress_ && !longFired_ && now - pressedAt_ >= kLongMs) {
     longFired_ = true;
+    madeAt_ = now;
     return Press::Long;
   }
   return Press::None;

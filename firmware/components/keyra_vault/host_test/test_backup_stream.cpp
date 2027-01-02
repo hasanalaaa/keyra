@@ -231,4 +231,95 @@ TEST(truncated_file_never_changes_vault) {
   CHECK((*dst)->list(after) == Status::Ok && after.size() == 1 && same(after[0], existing));
 }
 
+// A backup of dummy accounts that the chip itself wrote with the 0.4.7 exporter (YD-ESP32-S3, 2 January 2027).
+constexpr char kChipPass[] = "backup fdcc1d62ccb7ef97";
+constexpr char kChipFile[] =
+    "{\"format\":\"keyra-backup\",\"v\":3,\"kdf\":{\"alg\":\"pbkdf2-sha256\",\"iter\":60000,\"salt\":\"LkiyXqYYXNXrcU0XlSPRag==\"},\"iv\":\"JqoNl+yvHdNQ1BuE\",\"data\":\""
+    "FwmevwPIPIycY5BDDymsoUpuVQi/ZLgEkxIwQmQvWxMZ4MpPYyaaquRB4kaNLMtN123+J9bzJMOs7UuDS9D6b1lvAl9KwLX6ZDL5"
+    "mKnhSydALHmCoH+ft4eMnAGZY288/GDZ8jpAiiQD5H+3DwOLG0B0LpylOgUrus/qnYPiVy+Lq2U7WjdmQpl/GJEvUZ/8ExvEVayz"
+    "tonu24SgRSyvs6M9DtKpDEAQi/P94LHDyfw+DNBpp0wxf6Hdd1NPjtARHx9fkD4bclcq/1YrfQ2sT/uKkOwwvv3UiMg7lOfOqv44"
+    "T6kYz5Wu8zO59SzIr2pldPf7mnbFcWWjD84r+B8nEg/FP5tm0XnIUlNYiexkxzYyWU2qVXY3pvAyZHe8DqIkWlhDb0Xjb6qsC3J9"
+    "Ug2wtipkJ/vVQ50AUrxdGlB4PB9FrTEz7D0Om8T7uzXN7NOt+3S6MiMbgNNkgAWoUqQHXUwZIQi1Wldy9xrGCidu6pv+fE4hJkli"
+    "q1I1zjvEY5NCndJeEyLmqoZLi1Zs6W3iTR+BbJbYJZpVLJTydyrIkrRgF3VlA+lBzEYJGyT9uh8XXflVWpiJyW+LdqFd25qqpO5I"
+    "GNatempcdMrLl0VTX6pMhfYNjndJW7nyb8mZXSSplcX3MTMAXMeO2WZH0B3e9WljfY9Tev2VH5d7HEudUjoH+3B34FPd8wizg+Pe"
+    "ZC47BvO2wBagQPJUYDKeNiGrCLV+BED/b9O5ntEi33UnBJR+4Q0HFVwtvFHdEMahtDI7ddQ1Jgb658Mp80Sxkmwxyg3ZIieNmxwn"
+    "rUDdi+BSPvD/1bdNdL297HYQlELFd+zm3sRzrVRHxyg/vuNiDADL4+lQ1kzpdrwDzmzn5aD36XnX8SpmFYHSCCvQuYSE8TAoiTLc"
+    "\"}";
+
+std::string exported(Rig& rig, bool passkeys = false) {
+  std::string file;
+  CHECK(rig->exportBackupStream(kBackupPass, [&file](const char* p, size_t n) {
+    file.append(p, n);
+    return true;
+  }, passkeys, 42) == Status::Ok);
+  return file;
+}
+
+TEST(a_backup_the_chip_wrote_with_0_4_7_restores) {
+  for (size_t chunk : {size_t(1), size_t(37), size_t(4096)}) {
+    auto dst = Rig::ready();
+    BackupImport prepared;
+    CHECK(prepare(*dst, kChipFile, "backup of something else", prepared, chunk) == Status::WrongPassphrase);
+    CHECK(prepare(*dst, kChipFile, kChipPass, prepared, chunk) == Status::Ok);
+    size_t added = 0, updated = 0;
+    CHECK((*dst)->commitPreparedBackup(prepared, false, &added, &updated, nullptr) == Status::Ok);
+    std::vector<Entry> all;
+    CHECK(added == 3 && (*dst)->list(all) == Status::Ok && all.size() == 3);
+    CHECK(std::count_if(all.begin(), all.end(), [](const Entry& e) { return e.title == "بريد" && e.username == "سارة"; }) == 1);
+  }
+}
+
+// What 0.3.3 to 0.4.7 wrote: no piece is a whole number of blocks, some are longer than one 4 KiB update.
+TEST(old_pieces_restore_whatever_their_lengths) {
+  for (size_t count : {size_t(0), size_t(1), size_t(41)})
+    for (bool passkeys : {false, true}) {
+      auto src = Rig::ready();
+      uint32_t id = 0;
+      if (passkeys) CHECK((*src)->passkeyPut(id, std::vector<uint8_t>(300, 7)) == Status::Ok);
+      for (size_t i = 0; i < count; ++i) {
+        Entry e = sample("]},{\"id\":" + std::to_string(i));  // a name that looks like the file around it
+        e.notes.assign(i * 50, '"');  // two bytes each in the file
+        CHECK((*src)->put(e) == Status::Ok);
+      }
+      src->crypto.rawPieces = true;
+      const std::string file = exported(*src, passkeys);
+      size_t added = 0, updated = 0;
+      auto dst = Rig::ready();
+      CHECK((*dst)->importBackup(kBackupPass, file, true, &added, &updated) == Status::WrongPassphrase);  // not GCM
+      BackupImport prepared;
+      CHECK(prepare(*dst, file, kBackupPass, prepared) == Status::Ok);
+      PasskeyRestore pk;
+      CHECK((*dst)->commitPreparedBackup(prepared, false, &added, &updated, &pk) == Status::Ok);
+      CHECK(added == count && pk.added == (passkeys ? 1 : 0));
+    }
+}
+
+TEST(a_changed_old_file_never_changes_the_vault) {
+  auto src = Rig::ready();
+  Entry e = sample("one");
+  CHECK((*src)->put(e) == Status::Ok);
+  src->crypto.rawPieces = true;
+  backup::Envelope env;
+  CHECK(backup::readEnvelope(exported(*src), env));
+  for (size_t at = 0; at < env.data.size(); ++at) {
+    env.data[at] ^= 0x01;
+    auto dst = Rig::ready();
+    BackupImport prepared;
+    CHECK(prepare(*dst, backup::writeEnvelope(env), kBackupPass, prepared) == Status::WrongPassphrase);
+    env.data[at] ^= 0x01;
+  }
+}
+
+TEST(a_new_backup_is_standard_gcm_on_the_chip) {
+  auto src = Rig::ready();
+  for (int i = 0; i < 20; ++i) {
+    Entry e = sample("n" + std::to_string(i));
+    e.notes.assign(size_t(i) * 103, '"');
+    CHECK((*src)->put(e) == Status::Ok);
+  }
+  auto dst = Rig::ready();
+  size_t added = 0, updated = 0;
+  CHECK((*dst)->importBackup(kBackupPass, exported(*src), true, &added, &updated) == Status::Ok && added == 20);
+}
+
 TEST_MAIN()

@@ -514,6 +514,13 @@ void clientPinFlow(int proto) {
   g.up = 0;
   CHECK(get(r, cdh(6), g, a) == ctap::kOk);
   CHECK(a.flags == 0x00 && a.user.find("id") && !a.user.find("name"));
+  // Only the PIN opens that list without a press: not a wrong pinAuth, nor none.
+  Get noPin;
+  noPin.up = 0;
+  CHECK(get(r, cdh(6), noPin, a) == ctap::kUnsupportedOption);
+  g.pinAuth[0] ^= 1;
+  CHECK(get(r, cdh(6), g, a) == ctap::kPinAuthInvalid);
+  g.pinAuth[0] ^= 1;
   g.up = -1;
 
   // Zero-length pinAuth with a PIN set: PIN_INVALID after the touch.

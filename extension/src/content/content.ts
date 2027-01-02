@@ -706,6 +706,7 @@ interface PressOpts {
   target: HTMLElement | null;
   mode: 'type' | 'save' | 'update';
   anyHost?: boolean;
+  save?: SaveCard;
 }
 
 function pressCard(o: PressOpts): void {
@@ -783,30 +784,35 @@ async function poll(o: PressOpts): Promise<void> {
     case 'cancelled':
       return void showCard({ badge: badge('x', 'info'), title: t('cancelledTitle'), role: 'status', autoClose: 2400 });
     case 'expired':
-      return void showCard({ badge: badge('clock', 'warn'), title: t('expiredTitle'), body: t('expiredBody'), role: 'alert', actions: retryActions(retryFor(o)) });
+      return void showCard({ badge: badge('clock', 'warn'), title: t('expiredTitle'), body: t('expiredBody'), role: 'alert', actions: retryActions(retryFor(o), o.save && dropSave) });
     case 'failed':
-      return failedCard(s.code ?? 'failed', retryFor(o));
+      return failedCard(s.code ?? 'failed', retryFor(o), o.save && dropSave);
     default:
       return closeCard();
   }
 }
 
 function retryFor(o: PressOpts): (() => void) | undefined {
+  const { save } = o;
+  if (save) return () => void decide('save', save);
   if (o.mode !== 'type' || !flow) return undefined;
   const f = flow;
   return () => void arm(f.login, f.ctx, f.anyHost);
 }
 
-function retryActions(retry?: () => void) {
+/** Closes the card of a save that will not be tried again: the password it holds goes with it. */
+const dropSave = (): void => void decide('later');
+
+function retryActions(retry?: () => void, close = closeCard) {
   return retry
     ? [
         { label: t('tryAgain'), cls: 'primary', run: retry },
-        { label: t('close'), cls: 'secondary', run: closeCard },
+        { label: t('close'), cls: 'secondary', run: close },
       ]
-    : [{ label: t('close'), cls: 'secondary', run: closeCard }];
+    : [{ label: t('close'), cls: 'secondary', run: close }];
 }
 
-function failedCard(code: string, retry?: () => void): void {
+function failedCard(code: string, retry?: () => void, close = closeCard): void {
   const map: Record<string, [Key, Key, IconName]> = {
     no_usb: ['failNoUsbTitle', 'failNoUsbBody', 'plug'],
     no_host: ['failNoHostTitle', 'failNoHostBody', 'alert'],
@@ -821,7 +827,7 @@ function failedCard(code: string, retry?: () => void): void {
     title: m ? t(m[0]) : t('failTitle'),
     body: m ? t(m[1]) : t('failBody', { code }),
     role: 'alert',
-    actions: retryActions(retry),
+    actions: retryActions(retry, close),
   });
 }
 
@@ -876,7 +882,8 @@ function errorView(f: Failure): ErrorViewT {
 function showError(f: Failure, retry?: () => void): void {
   const v = errorView(f);
   setTarget(null);
-  const actions = v.action ? [{ label: v.action.label, cls: 'primary', run: v.action.run, ic: 'open' as IconName }, { label: t('close'), cls: 'secondary', run: closeCard }] : retryActions(f.code === 'invalid_token' || f.code === 'forbidden' || f.code === 'not_connected' ? undefined : retry);
+  // "Unlock it, then try again": the card offers both (its ✕ closes it).
+  const actions = v.action ? [{ label: v.action.label, cls: 'primary', run: v.action.run, ic: 'open' as IconName }, retry ? { label: t('tryAgain'), cls: 'secondary', run: retry } : { label: t('close'), cls: 'secondary', run: closeCard }] : retryActions(f.code === 'invalid_token' || f.code === 'forbidden' || f.code === 'not_connected' ? undefined : retry);
   showCard({ badge: badge(v.icon, v.tone), title: v.title, body: v.body, role: 'alert', actions });
 }
 
@@ -928,6 +935,7 @@ function showSave(card: SaveCard): void {
     title: update ? t('updateTitle', { title: card.title }) : t('saveTitle'),
     body: update ? t('updateBody') : undefined,
     onClose: () => void decide('later'),
+    autoClose: card.expiresIn, // then the password is gone and Save could not save it
     extra: [
       h(
         'div',
@@ -953,9 +961,9 @@ async function decide(decision: 'save' | 'later' | 'never', card?: SaveCard): Pr
   }
   showCard({ badge: spinnerBadge(), title: t('menuLoading') });
   const r = await send<{ expiresIn: number; mode: 'create' | 'update' }>({ t: 'decide', decision: 'save' });
-  if (!r.ok) return showError(r);
+  if (!r.ok) return showError(r, r.code === 'not_found' ? undefined : () => void decide('save', card)); // otherwise the password is still held
   const update = r.mode === 'update';
-  pressCard({ chip: `${update ? t('chipUpdate') : t('chipSave')} · ${card.title}`, body: t('pressSaveBody'), expiresIn: r.expiresIn, target: null, mode: update ? 'update' : 'save' });
+  pressCard({ chip: `${update ? t('chipUpdate') : t('chipSave')} · ${card.title}`, body: t('pressSaveBody'), expiresIn: r.expiresIn, target: null, mode: update ? 'update' : 'save', save: card });
 }
 
 // ---------- page wiring ----------

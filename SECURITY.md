@@ -99,7 +99,8 @@ off needs a button press, because it changes who can reach the device.
   private WPA2 password, so a browser on it is treated as close by.
 - **The same request checks apply on both networks.** Session cookie, CSRF
   header and `Origin` checks are unchanged; an `Origin` is accepted only for
-  `http://keyra.local`, `http://192.168.4.1` or Keyra's current home-network
+  `http://keyra.local`, Keyra's own Wi-Fi address (`http://192.168.4.1` unless
+  the home network uses that range, SPEC §8.2) or Keyra's current home-network
   address, and requests for any other `Host` are redirected, which blocks DNS
   rebinding. The catch-all DNS server is bound to Keyra's own Wi-Fi address and
   answers only its clients, and connectivity probes are answered only there; on
@@ -136,7 +137,10 @@ differs is whether you made a **recovery key** beforehand.
   from a backup if you have one. The factory-reset endpoint needs no session,
   because a forgotten passphrase means no session, but it only does anything
   after a **physical button press**. Someone who holds the device can always
-  wipe it; they cannot read it.
+  wipe it; they cannot read it. The same reset is offered when Keyra cannot
+  open its storage at all. One hardware fault limits it: on a 16 MB board whose
+  old vault area no longer takes writes, the encrypted copy there stays
+  (SPEC §6.1).
 - **With a recovery key, the vault opens again** (SPEC §12.2). Settings →
   Recovery kit makes a random 20-byte (160-bit) key from the hardware RNG, shown
   once; Keyra stores a second wrap of the data key under
@@ -173,7 +177,7 @@ by host tests in `firmware/components/keyra_vault/host_test/`.
 | Entry format and password history | The encrypted plaintext of an entry is a compact length-prefixed record, currently **format 4**: id, favorite flag, created, updated and last-used times, then title, URL, username, password, 2FA secret and notes; up to 10 previous passwords, each with the time it was replaced; the auto-type sequence; and the "burn after" use counter (0 to 99, 0 = keep). All of it lives **inside** the encrypted plaintext, so flash holds no history or counter in the clear. Only the vault adds to the history, when an update changes the password; clients cannot write or erase it. Entries written by earlier firmware (formats 1 to 3: no history, no sequence, no counter) are read as-is, with the missing fields empty, and rewritten as format 4 on their next change. |
 | Storage | LittleFS on a dedicated `vault` partition. Mount failure never auto-formats. |
 | Firmware updates | Secure Boot V2 RSA-3072 signatures checked by the running firmware before an image can be booted; older versions refused; installed only after a button press; rolled back if the new image fails its first boot (SPEC §14). No eFuses: someone holding the board can still flash it by USB. The signing key stays with the owner, outside the repository. |
-| Backup | Separate backup passphrase (at least 12 characters), PBKDF2-HMAC-SHA256 with a fresh salt and AES-256-GCM, written as JSON (`keyra-backup`, version 3: accounts with password history and, unless you turned it off, the passkeys; versions 1 and 2 files still import). Treat the file as sensitive. |
+| Backup | Separate backup passphrase (at least 12 characters), PBKDF2-HMAC-SHA256 with a fresh salt and AES-256-GCM, written as JSON (`keyra-backup`, version 3: accounts with password history and, unless you turned it off, the passkeys; versions 1 and 2 files still import). Files of 0.3.3 to 0.4.7 are not standard GCM (a driver fault); they restore, with their seal checked. Treat the file as sensitive. |
 | Recovery key | Optional. 20 random bytes; the data key is wrapped a second time under HKDF-SHA-256 of it (AES-256-GCM, AAD `keyra/wrap/recovery/v1`). See [Forgotten passphrase](#forgotten-passphrase-and-the-recovery-key). |
 | Randomness | `psa_generate_random`, which ESP-IDF backs with the ESP32-S3 hardware RNG. |
 | Password generator | `POST /api/generate` draws from `esp_fill_random` (the hardware RNG, a true random source while the radio is on; Keyra's radio is always on). Each character is uniform over the enabled character classes by rejection sampling (no modulo bias); class minimums are met by discarding whole candidates, so every password that fits the settings is equally likely and no position is favoured. Settings where fewer than 1 candidate in 1,000 would qualify are refused. The reported entropy is exact (log2 of the number of possible passwords). Generated passwords are never logged and are not stored unless you save them. |
@@ -194,6 +198,14 @@ The failure counter is saved to NVS **before** the key derivation runs. After
 | 9 to 12 | 32 s, 64 s, 128 s, 256 s |
 | 13 | 512 s |
 | 14 or more | 900 s (15 min, the cap) |
+
+Browsers you have trusted (see [Home Wi-Fi](#home-wi-fi-optional)) have a count
+and a delay of their own on the same schedule, shared by all of them. So
+somebody guessing from another device cannot keep you out, and a trusted
+browser still cannot guess any faster. Someone who copied a trusted browser's
+cookie gets that second set of tries too. Your own unlock from a trusted browser
+starts both counts again, as any right passphrase does, but a delay the others
+have run up is waited out in full.
 
 A reboot restarts the full delay for the stored count, so power-cycling never
 shortens it. If the NVS partition is unusable at boot and has to be erased
@@ -216,7 +228,8 @@ runs PBKDF2 elsewhere. Only passphrase strength does.
 ### Physical confirmation
 
 Nothing is typed without a button press, and the press must happen within 60
-seconds of the request. Setup, Wi-Fi credential changes, joining, changing or
+seconds of the request and begin after it: a finger that was already on the
+button when a request appeared does not approve it. Setup, Wi-Fi credential changes, joining, changing or
 leaving the home network, trusting a browser on the home network, opening the
 Bluetooth pairing window, creating an access token or an NFC tag, saving an account an app sent,
 every restore (merge or replace), installing a firmware update, factory reset and every
@@ -291,6 +304,13 @@ same button rule applies: nothing is typed over Bluetooth without a press.
   every reconnection, and holding the old keys proves it is the bonded host. If
   such a renewal does not finish, the old bond is restored, so a dropped link
   does not cost you the pairing. A stranger without the old keys is refused.
+- A device that pairs cannot take the place of one you paired before. The
+  identity it names is checked before its keys are stored: if it is the address
+  of another paired device, nothing is stored, the link is ended and the old
+  pairing stays. During the window a paired device that lost its keys can pair
+  again only if Keyra recognises its private address; a device that uses its
+  plain address, which a stranger could copy, has to be forgotten in the app
+  first.
 - Pairing uses **LE Secure Connections only** (legacy pairing is refused) with
   bonding. Keys are stored in NVS. At most **4** devices; when full, Keyra refuses
   new pairings instead of silently forgetting an old device, and you forget one in
@@ -339,14 +359,27 @@ exact key formats and the list of what is implemented are in
 - **Presence.** A short press while the light double-blinks white approves one
   request; a long press refuses it, and a second one within 30 s also locks
   Keyra, so software that keeps asking cannot stop you from locking. Nothing is signed by a credential without
-  that press: a browser's silent `up: false` probe learns only whether the
-  credential is there (its answer is signed by a throwaway key), `hmac-secret`
-  is refused without presence, and U2F "don't enforce presence" still waits
-  for the press. While a request waits the button belongs to
-  it, so malware that starts a request just before you press for typing could
+  that press: a silent `up: false` probe is answered with a throwaway key,
+  `hmac-secret` is refused without presence, and U2F "don't enforce presence"
+  still waits for the press. While a request waits the button belongs to
+  it (except that, while Keyra is locked and can sign nothing, a short press
+  approves the browser that asks to be trusted, and the light shows that), so
+  malware that starts a request just before you press for typing could
   get that press: if the light shows the FIDO pattern when you did not ask for
   a passkey, long-press. A press made before the request began (one that
   waited in the queue while Keyra was busy) never counts for it.
+- **What software on the computer learns without a press,** while Keyra is
+  unlocked. About a credential ID it already has (browsers filter their lists
+  this way): whether it is on this Keyra, and for a passkey the user ID the site
+  gave it, which CTAP requires; never the user or display name. `credProtect`
+  hides nothing here while no PIN is set, since unlocked counts as verified.
+  About a site it names: whether there is any passkey for it, because without one
+  the answer comes at once and otherwise the light asks for the press (also CTAP).
+  While all 50 places are taken, a registration is refused at once unless that
+  site and user ID already have a passkey. And whether a PIN is set and how many tries
+  are left. It cannot list passkeys: a silent request that names no credential
+  is refused unless it proves the security key PIN. (Up to 0.4.7 it was
+  answered: every credential ID and user ID of a named site, with no press.)
 - **User verification is "unlocked", or the security key PIN.** By default
   Keyra reports built-in user verification and sets the UV flag because it
   never signs while locked, but the check is the master passphrase entered on
@@ -549,11 +582,9 @@ so you can decide for yourself.
 - **Denial of service** stays out of scope: one HTTP server task serves every
   client, so a flood from the network slows Keyra down. Unknown tokens and tags
   are now refused before any flash read or decryption (SPEC §17, §18), which
-  removes the cheapest such flood. Two cheaper nuisances remain: wrong
-  passphrases from any device on the network count towards the same delay as
-  yours (up to 15 minutes, also for the recovery key), and a home network that
-  uses 192.168.4.x clashes with Keyra's own Wi-Fi address, which can stop its
-  clock sync and updates.
+  removes the cheapest such flood. One cheaper nuisance remains: wrong
+  passphrases from any device on the network delay every browser you have not
+  trusted yet (up to 15 minutes, also for the recovery key).
 
 ## Optional hardening (not enabled by default)
 

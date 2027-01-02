@@ -70,7 +70,7 @@ inline void setEntryRecord(MemStorage& s, uint32_t id, const std::vector<uint8_t
 
 struct Rig {
   MemStorage storage;
-  MemCounter counter;
+  MemCounter counter, trustedCounter;
   OpenSslCrypto crypto;
   FakeClock clock;
   std::unique_ptr<Vault> v;
@@ -82,7 +82,7 @@ struct Rig {
   Vault& reboot() {
     v.reset();
     storage.reboot();
-    v = std::make_unique<Vault>(Platform{storage, counter, crypto, clock},
+    v = std::make_unique<Vault>(Platform{storage, counter, crypto, clock, nullptr, &trustedCounter},
                                 Vault::Options{kTestIterations});
     return *v;
   }

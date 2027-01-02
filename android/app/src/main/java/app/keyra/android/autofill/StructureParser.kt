@@ -49,7 +49,6 @@ object StructureParser {
                         htmlAutocomplete = attrs["autocomplete"],
                         idEntry = node.idEntry ?: attrs["name"] ?: attrs["id"],
                         hint = node.hint?.toString(),
-                        focused = node.isFocused,
                         text = if (withValues && node.autofillValue?.isText == true) node.autofillValue?.textValue?.toString() else null,
                     )
                 }

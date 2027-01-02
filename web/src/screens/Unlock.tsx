@@ -10,7 +10,7 @@ import { Ready } from '../components/Ready';
 import { ApiError, api } from '../lib/api';
 import { useNow, usePresence } from '../lib/actions';
 import { errorText } from '../lib/errors';
-import { clock, t } from '../lib/i18n';
+import { clock, minuteCount, t } from '../lib/i18n';
 import { replace } from '../lib/router';
 import { toast, unlock, unlockRecovery, useApp, type LockReason } from '../lib/store';
 import { LangButton, minHint } from './common';
@@ -57,7 +57,7 @@ export function Unlock({ reason }: { reason: LockReason }) {
 
   const reasonText =
     reason === 'idle'
-      ? t('lockedIdle', { n: app.device?.autoLockMin ?? 15 })
+      ? t('lockedIdle', { c: minuteCount(app.device?.autoLockMin ?? 15) })
       : reason === 'button'
         ? t('lockedButton')
         : reason === 'manual'
@@ -66,7 +66,9 @@ export function Unlock({ reason }: { reason: LockReason }) {
             ? t('lockedSession')
             : reason === 'unplugged'
               ? t('lockedUnplugged')
-              : null;
+              : reason === 'unreached'
+                ? t('lockUnreached')
+                : null;
 
   return (
     <div class={`page hero-page ${reason ? 'locked-page' : 'paper'}`}>
@@ -76,7 +78,7 @@ export function Unlock({ reason }: { reason: LockReason }) {
       <div class="hero-col">
         <div class="hero-card unlock">
           {reason ? <Contour size={72} class="locked-glyph" /> : <ContourTile size={80} draw={draw} />}
-          <h1 class="display">{reason ? t('lockedTitle') : t('unlockTitle')}</h1>
+          <h1 class="display">{t(reason === 'unreached' ? 'lockUnreachedTitle' : reason ? 'lockedTitle' : 'unlockTitle')}</h1>
           {reasonText && <p class="subtitle">{reasonText}</p>}
           {app.device?.nvsReset && (
             <Notice tone="warn">

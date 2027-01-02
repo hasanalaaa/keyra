@@ -11,7 +11,7 @@ if (demo) {
   const set = (mode) => {
     demo.dataset.mode = mode;
     button.disabled = mode !== 'wait';
-    status.textContent = status.dataset[mode];
+    status.textContent = '';
   };
   const wait = () => {
     clearTimeout(timer);
@@ -23,7 +23,11 @@ if (demo) {
     set('done');
     timer = setTimeout(wait, 3200);
   };
-  button.addEventListener('click', press);
+  button.addEventListener('click', () => {
+    press();
+    // Only the visitor's own press is spoken: the loop would interrupt a screen reader every few seconds.
+    status.textContent = status.dataset.done;
+  });
   // Run the loop only while the demo is on screen.
   new IntersectionObserver(([entry]) => {
     if (entry.isIntersecting) wait();

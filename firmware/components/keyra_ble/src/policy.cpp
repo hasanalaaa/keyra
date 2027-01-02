@@ -1,5 +1,6 @@
 #include "policy.hpp"
 
+#include <algorithm>
 #include <cstdio>
 
 namespace keyra::ble {
@@ -29,6 +30,20 @@ bool guestTakesOver(bool fresh, const std::optional<Addr>& wanted, const Addr& l
 bool mayPair(bool windowOpen, bool known, size_t bonds) {
   if (!windowOpen) return false;
   return known || bonds < kMaxBonds;
+}
+
+bool mayReplaceBond(bool windowOpen, Proof proof, bool another) {
+  if (another || proof == Proof::None) return false;
+  return proof == Proof::OldKeys || mayPair(windowOpen, true, 0);
+}
+
+bool mayTakeIdentity(const peers::Key& claimed, const std::vector<peers::Key>& bonds,
+                     const std::optional<peers::Key>& renewing) {
+  // Not an identity: the radio's lists refuse other types, and NimBLE's store
+  // reads the all-zero address as "any host" and would overwrite the first.
+  if (claimed.type > 1 || claimed.addr == Addr{}) return false;
+  if (renewing) return claimed == *renewing;
+  return std::none_of(bonds.begin(), bonds.end(), [&](const peers::Key& b) { return b.addr == claimed.addr; });
 }
 
 bool mayConnect(bool enabled, bool windowOpen, bool known) { return enabled && (windowOpen || known); }

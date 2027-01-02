@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { dupKey, hostOf, parseCsv, parseExport, siteLink } from '../src/lib/csv';
+import { countKnown, decodeText, dupKey, hostOf, parseCsv, parseExport, siteLink } from '../src/lib/csv';
+
+describe('decodeText', () => {
+  const bytes = (b: Buffer) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
+  it('reads UTF-8, and refuses anything else instead of putting � into a password', () => {
+    expect(decodeText(bytes(Buffer.from('\ufeffname,password\nCafé,كلمة')))).toBe('name,password\nCafé,كلمة');
+    expect(decodeText(bytes(Buffer.from('name,password\nCafé,pêche', 'latin1')))).toBeNull();
+    expect(decodeText(bytes(Buffer.from('\ufeffname,password', 'utf16le')))).toBeNull();
+  });
+});
 
 describe('parseCsv (RFC 4180)', () => {
   it('splits plain fields and rows', () => {
@@ -134,6 +143,16 @@ describe('helpers', () => {
     expect(siteLink('localhost')).toBeNull();
     expect(siteLink('http://nas/')).toBe('http://nas/');
     expect(siteLink('')).toBeNull();
+  });
+
+  it('countKnown says what the device will skip: one row for each account already there, and repeats', () => {
+    const row = (password: string, notes = '') => ({ title: 'Router', username: 'admin', url: '', password, notes, totp: '', favorite: false });
+    const here = { title: 'Router', username: 'admin', url: '' };
+    const rows = [row('a'), row('b'), row('a'), row('a', 'the second')];
+    expect(countKnown(rows, [])).toBe(1); // only the repeat
+    expect(countKnown(rows, [here])).toBe(2);
+    expect(countKnown(rows, [here, here, here])).toBe(4); // the same file again
+    expect(countKnown(rows, [{ ...here, username: 'guest' }])).toBe(1);
   });
 
   it('dupKey matches the device rule (title + username + url)', () => {

@@ -60,8 +60,12 @@ bool unlocked();
 uint32_t unlockGeneration();
 Status setup(const std::string& passphrase);  // creates meta + empty vault, leaves it unlocked
 // retryAfterMs (may be null) is set on WrongPassphrase and RateLimited: how long
-// until the next attempt is accepted (0 when no delay applies yet).
-Status unlock(const std::string& passphrase, uint32_t* retryAfterMs);
+// until the next attempt is accepted (0 when no delay applies yet). Accounts whose
+// stored data does not open stay out (damage()); Corrupt only when none opens.
+// `trusted`, here and below: the attempt comes from a browser the owner
+// approved (SPEC §8.2). Those have a count and a delay of their own, so a
+// stranger's guesses never delay them (SPEC §6).
+Status unlock(const std::string& passphrase, uint32_t* retryAfterMs, bool trusted = false);
 void lock();  // wipes keys + decrypted entries
 Status list(std::vector<Entry>& out);  // passwords/totp included; callers strip
 // Calls fn with each entry in list() order, one decoded copy at a time (wiped
@@ -85,8 +89,25 @@ Status remove(uint32_t id);
 // After typing: lastUsed = now (unless now is 0) and, when `password` was
 // typed, one use off burnAfter; at zero the entry is deleted and *burned set.
 Status touch(uint32_t id, int64_t now, bool password, bool* burned);
+// Damaged accounts (SPEC §6.1): their file was read whole, but it, or a record in
+// it, does not open. It is kept as it is, so put, remove and touch answer Corrupt,
+// with nothing changed, for a readable account that shares a bucket with one, and
+// remove also for the last account that opens. A replace-restore clears them.
+struct Damage {
+  size_t files = 0;
+  size_t accounts = 0;  // known not to open
+  bool counted = true;  // false: a file does not even say what it holds, so there may be more
+};
+Damage damage();  // none while locked
+// What put (or remove) would answer for this account, to refuse before a press is asked for.
+Status checkChange(uint32_t id, bool remove);
+// For an import: known[i] = rows[i] is an account that is already here. Each account
+// stands for one row at most, so rows alike in title, username and url are not
+// lost; only a row that repeats an earlier one in everything is known as well.
+Status findKnown(const std::vector<Entry>& rows, std::vector<bool>& known);
 // A wrong `cur` is throttled like unlock; `retryAfterMs` as for unlock().
-Status changePassphrase(const std::string& cur, const std::string& next, uint32_t* retryAfterMs = nullptr);
+Status changePassphrase(const std::string& cur, const std::string& next, uint32_t* retryAfterMs = nullptr,
+                        bool trusted = false);
 
 // Recovery key (SPEC §12.2): a random key from the hardware RNG that wraps a
 // second copy of the DEK, so a forgotten passphrase is not the end of the data.
@@ -104,17 +125,21 @@ RecoveryInfo recoveryInfo();
 // Proves `key` (throttled and counted exactly like a wrong passphrase), then
 // re-wraps the DEK under `next` (the old passphrase stops working) and leaves
 // the vault unlocked. The recovery key stays valid. checkRecovery() only proves it.
-Status recover(const RecoveryKey& key, const std::string& next, uint32_t* retryAfterMs);
+Status recover(const RecoveryKey& key, const std::string& next, uint32_t* retryAfterMs, bool trusted = false);
 Status checkRecovery(const RecoveryKey& key, uint32_t* retryAfterMs);
 
 // passkeys: the backup also carries the passkey wrap keys, the passkey records
 // and `counter`, keyra_fido's signature counter (docs/research/PASSKEY-BACKUP.md).
+// Corrupt when an account or a passkey to be carried is damaged, unless `partial`
+// accepts a backup without it. Full when it would be bigger than a restore takes.
 Status exportBackup(const std::string& backupPass, std::string& outJson, bool passkeys = false,
-                    uint32_t counter = 0);
+                    uint32_t counter = 0, bool partial = false);
 // Emits the exact v3 JSON envelope in bounded chunks. A false sink result stops immediately.
 Status exportBackupStream(const std::string& backupPass,
                           const std::function<bool(const char*, size_t)>& sink,
-                          bool passkeys = false, uint32_t counter = 0);
+                          bool passkeys = false, uint32_t counter = 0, bool partial = false);
+// Those two refusals alone, to answer before a press is asked for.
+Status checkExport(bool passkeys, bool partial);
 // What a restore did with a backup's passkeys section.
 struct PasskeyRestore {
   size_t added = 0;       // records added
@@ -150,8 +175,9 @@ Status commitPreparedBackup(BackupImport& backup, bool replace, size_t* added, s
 // passkeys section the records and wrap keys become the backup's in the same
 // commit; without one the local passkeys stay as they are.
 // merge: an entry matches by id (with the same title, username and url) or else
-// by title, username and url; the copy with the newer `updated` wins, and a
-// replaced local password goes into history. The backup's wrap keys and records
+// by title, username and url, and each local entry at most one of the backup's,
+// so accounts alike in all three stay separate; the copy with the newer
+// `updated` wins, and a replaced local password goes into history. The backup's wrap keys and records
 // not already here are added; nothing local is removed. PasskeysFull (before
 // any change) when the result would pass kMaxPasskeyWrapKeys or kMaxPasskeys.
 Status importBackup(const std::string& backupPass, const std::string& json, bool replace,
@@ -167,7 +193,7 @@ Status factoryReset();  // erases everything vault-related
 // and wrap keys go into backups unless left out. All of these need the vault unlocked.
 struct PasskeyRecord {
   uint32_t id = 0;
-  std::vector<uint8_t> data;
+  std::vector<uint8_t> data;  // empty: a damaged record. The others work; it can only be removed.
 };
 inline constexpr size_t kMaxPasskeys = 50, kMaxPasskeyRecord = 1024, kMaxPasskeyWrapKeys = 4;
 Status passkeyList(std::vector<PasskeyRecord>& out);
@@ -268,7 +294,8 @@ size_t maxEntries();
 bool migrationPending();
 // Copies, verifies and commits the move, then erases the partition. Call only
 // once the running firmware is confirmed (no rollback can follow) and before
-// anything else uses the vault. `tick` runs between file operations.
+// anything else uses the vault. `tick` runs between file operations. Corrupt, with
+// the partition still the vault, while an account in it is damaged.
 Status migrate(const std::function<void()>& tick);
 // The firmware version that moved the vault ("" if it was not moved): no
 // update may install an older one, which could not find it.

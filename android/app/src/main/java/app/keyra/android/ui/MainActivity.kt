@@ -35,7 +35,8 @@ class MainActivity : ComponentActivity() {
         val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         enableEdgeToEdge(navigationBarStyle = if (night) SystemBarStyle.dark(bg) else SystemBarStyle.light(bg, bg))
         super.onCreate(savedInstanceState)
-        shared = sharedToken(intent)
+        // A recreated activity gets its first intent again: a token already used must not come back.
+        if (savedInstanceState?.getBoolean(SHARED_DONE) != true) shared = sharedToken(intent)
         setContent { KeyraTheme { KeyraApp(shared) { shared = null } } }
     }
 
@@ -46,9 +47,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(SHARED_DONE, shared == null)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        sharedToken(intent)?.let { shared = it }
+        sharedToken(intent)?.let {
+            setIntent(intent)
+            shared = it
+        }
     }
 
     private fun sharedToken(intent: Intent?): String? {
@@ -57,6 +66,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private companion object {
+        const val SHARED_DONE = "sharedDone"
         val TOKEN_IN_TEXT = Regex("keyra_[a-z2-7]{32}")
     }
 }

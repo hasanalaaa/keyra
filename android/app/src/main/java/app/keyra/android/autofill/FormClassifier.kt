@@ -12,21 +12,29 @@ data class FieldInfo(
     val htmlAutocomplete: String? = null,
     val idEntry: String? = null,
     val hint: String? = null,
-    val focused: Boolean = false,
     val text: String? = null,
 )
 
-data class LoginForm(val usernames: List<Int>, val passwords: List<Int>, val focused: Int?) {
+data class LoginForm(val usernames: List<Int>, val passwords: List<Int>) {
     val empty: Boolean get() = usernames.isEmpty() && passwords.isEmpty()
 
-    /** What to arm for the focused field: the password alone, or username (+ Tab + password). */
-    fun what(): What = when {
-        focused != null && focused in passwords -> What.PASSWORD
-        focused != null && focused in usernames -> if (passwords.isEmpty()) What.USERNAME else What.BOTH
-        usernames.isNotEmpty() && passwords.isNotEmpty() -> What.BOTH
-        passwords.isNotEmpty() -> What.PASSWORD
-        else -> What.USERNAME
-    }
+    /**
+     * What to arm from each field: the password alone, or username (+ Tab + password). Per field, not
+     * for the one in focus: Android asks once and shows the same answer when the user moves to the other.
+     */
+    fun offers(): List<Pair<What, List<Int>>> = listOf(
+        (if (passwords.isEmpty()) What.USERNAME else What.BOTH) to usernames,
+        What.PASSWORD to passwords,
+    ).filter { it.second.isNotEmpty() }
+}
+
+/**
+ * The password in force after a form with these [typed] password fields was sent: the repeated one
+ * (new + confirmation), else the last (current, then new). Never the old one of a change form.
+ */
+fun passwordToSave(typed: List<String>): String {
+    val filled = typed.filter(String::isNotEmpty)
+    return filled.firstOrNull { p -> filled.count { it == p } > 1 } ?: filled.lastOrNull() ?: ""
 }
 
 /** Finds username and password fields from hints, HTML attributes, input types and names. */
@@ -48,14 +56,15 @@ object FormClassifier {
             val first = fields.indexOfFirst { it.index == passwords.first() }
             fields.take(first).lastOrNull { isPlainText(it) && !skip(it) }?.let { usernames += it.index }
         }
-        val focused = fields.firstOrNull { it.focused }?.index
-        return LoginForm(usernames, passwords, focused)
+        return LoginForm(usernames, passwords)
     }
 
     private fun kindOf(f: FieldInfo): Kind {
         val hints = (f.hints + listOfNotNull(f.htmlAutocomplete)).flatMap { it.lowercase().split(' ') }
         if (hints.any { it in PASSWORD_HINTS }) return Kind.PASSWORD
         if (hints.any { it in USERNAME_HINTS }) return Kind.USERNAME
+        // A masked card code or one-time code is not the password: neither typed into nor saved.
+        if (hints.any { it.startsWith("cc-") || it.startsWith("creditcard") || it == "one-time-code" || "otp" in it }) return Kind.OTHER
         if (f.htmlType?.lowercase() == "password" || isPasswordInput(f.inputType)) return Kind.PASSWORD
         if (f.htmlType?.lowercase() == "email" || isEmailInput(f.inputType)) return Kind.USERNAME
         if (!isPlainText(f) || skip(f)) return Kind.OTHER

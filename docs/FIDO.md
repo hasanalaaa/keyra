@@ -42,15 +42,19 @@ answered "conditions not satisfied" so the browser keeps retrying.
 
 - **User presence (UP)** is a short press of Keyra's button while the LED
   shows the FIDO pattern. While a FIDO request waits, the button belongs to it
-  (a type action stays armed and runs on the next press). 30 s timeout →
+  (a type action stays armed and runs on the next press; while Keyra is locked, a
+  short press approves a browser waiting to be trusted, or setup, instead). 30 s timeout →
   `CTAP2_ERR_USER_ACTION_TIMEOUT`. A browser cancel stops the wait at once
   (`CTAP2_ERR_KEEPALIVE_CANCEL`).
 - **`up: false` is a probe, never a signature.** Platforms send GetAssertion
   with `up: false` to learn, without bothering the user, whether a credential
   is on this key (Chromium does it for allow lists longer than
   `maxCredentialCountInList`, for the `appid` fallback and for per-credential
-  PRF inputs, then asks again with `up: true`). Keyra answers such a probe
-  without a press — the credential ID, whether it exists — but the credential
+  PRF inputs, then asks again with `up: true`). Only credentials named in
+  `allowList` are answered without a press: the ID, and for a passkey the user
+  handle. Without a list the request is refused (`CTAP2_ERR_UNSUPPORTED_OPTION`)
+  unless it carries a valid `pinAuth`, because it would list a site's passkeys
+  with no press. The credential
   key does not sign it: the signature comes from a throwaway key, the flags
   byte is 0 (no UP, so no UV either) and the counter is 0 and does not move.
   No relying party can accept it. CTAP 2.1 §6.2.2 expects a real UP = 0

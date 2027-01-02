@@ -7,6 +7,7 @@
 #include <sys/time.h>
 
 #include <algorithm>
+#include <cstring>
 #include <mutex>
 
 #include "esp_log.h"
@@ -25,6 +26,7 @@
 #include "report_map.hpp"
 #include "sdkconfig.h"
 #include "services/gap/ble_svc_gap.h"
+#include "store/config/ble_store_config.h"
 
 extern "C" void ble_store_config_init(void);  // NimBLE ships no header for it
 
@@ -101,7 +103,8 @@ Link g_link;
 Link g_guest;
 EarlySubs g_early;  // guarded by g_mu
 std::optional<Addr> g_lost;  // a bonded host whose link ended without Keyra ending it
-std::vector<peers::Key> g_bondKeys;  // NimBLE's bond store, refreshed on the host task
+// NimBLE's bond store plus the host renewing its keys; refreshed on the host task.
+std::vector<peers::Key> g_bondKeys;
 std::vector<Peer> g_bonds;           // same order, with names for status()
 ForgetReq g_forgetReq;
 esp_err_t g_forgetResult = ESP_OK;
@@ -129,6 +132,11 @@ struct BondBackup {
 };
 BondBackup t_bondBackup;
 bool t_renewal = false;  // the re-pairing on t_repairing is a proven host renewing its own keys
+uint16_t t_storing = BLE_HS_CONN_HANDLE_NONE;  // link whose finished pairing NimBLE is storing now
+// A link whose pairing claimed an identity it may not have (mayTakeIdentity).
+// It is being dropped; until then NimBLE takes it for that host.
+uint16_t t_impostor = BLE_HS_CONN_HANDLE_NONE;
+ble_addr_t t_impostorId{};
 ble_npl_callout t_advRetry;
 uint16_t t_handedOff = BLE_HS_CONN_HANDLE_NONE;  // linked host being let go after a guest took over
 ble_npl_event t_kickEv;
@@ -186,11 +194,14 @@ void refreshBonds() {
     n = 0;
   }
   std::vector<peers::Key> keys;
-  std::vector<Peer> list;
-  for (int i = 0; i < n; ++i) {
-    keys.push_back(keyOf(ids[i]));
-    list.push_back(peers::get(keys.back()));
+  for (int i = 0; i < n; ++i) keys.push_back(keyOf(ids[i]));
+  // A host renewing its keys has no stored bond for a moment; it is still bonded.
+  if (t_bondBackup.conn != BLE_HS_CONN_HANDLE_NONE) {
+    const peers::Key k = keyOf(t_bondBackup.id);
+    if (std::find(keys.begin(), keys.end(), k) == keys.end()) keys.push_back(k);
   }
+  std::vector<Peer> list;
+  for (const peers::Key& k : keys) list.push_back(peers::get(k));
   std::lock_guard<std::mutex> lock(g_mu);
   g_bondKeys = std::move(keys);
   g_bonds = std::move(list);
@@ -230,6 +241,34 @@ void restoreBondIfLost() {
   if (rc != 0) ESP_LOGE(TAG, "restoring the bond of %s failed: %d", formatAddr(keyOf(b.id).addr).c_str(), rc);
   else ESP_LOGW(TAG, "key renewal of %s did not finish: old bond restored", formatAddr(keyOf(b.id).addr).c_str());
   refreshBonds();
+}
+
+// NimBLE's bond store, with mayTakeIdentity() in front of the keys of a new
+// pairing. Called with the host lock held, so nothing here may call the host.
+int storeWrite(int type, const ble_store_value* v) {
+  if (t_storing != BLE_HS_CONN_HANDLE_NONE &&
+      (type == BLE_STORE_OBJ_TYPE_OUR_SEC || type == BLE_STORE_OBJ_TYPE_PEER_SEC)) {
+    std::optional<peers::Key> renewing;
+    if (t_bondBackup.conn == t_storing) renewing = keyOf(t_bondBackup.id);
+    std::lock_guard<std::mutex> lock(g_mu);
+    if (!mayTakeIdentity(keyOf(v->sec.peer_addr), g_bondKeys, renewing)) {
+      t_impostor = t_storing;
+      t_impostorId = v->sec.peer_addr;
+      return BLE_HS_EREJECT;
+    }
+  }
+  // Subscriptions of the host it posed as stay as they are.
+  if (type == BLE_STORE_OBJ_TYPE_CCCD && t_impostor != BLE_HS_CONN_HANDLE_NONE &&
+      ble_addr_cmp(&v->cccd.peer_addr, &t_impostorId) == 0)
+    return BLE_HS_EREJECT;
+  return ble_store_config_write(type, v);
+}
+
+int storeDelete(int type, const ble_store_key* k) {
+  if (type == BLE_STORE_OBJ_TYPE_CCCD && t_impostor != BLE_HS_CONN_HANDLE_NONE &&
+      ble_addr_cmp(&k->cccd.peer_addr, &t_impostorId) == 0)
+    return BLE_HS_ENOENT;  // also ends ble_store_util_delete_all()
+  return ble_store_config_delete(type, k);
 }
 
 int onGap(ble_gap_event* ev, void* arg);
@@ -315,11 +354,6 @@ void reconcile() {
     keys = g_bondKeys;
     mode = g_mode;
     wanted = g_demand.target(now);
-  }
-  // A host renewing its keys has no stored bond for a moment; it is still bonded.
-  if (t_bondBackup.conn != BLE_HS_CONN_HANDLE_NONE) {
-    const peers::Key k = keyOf(t_bondBackup.id);
-    if (std::find(keys.begin(), keys.end(), k) == keys.end()) keys.push_back(k);
   }
   // A wanted host that is no longer bonded (forgotten meanwhile) is nobody.
   std::vector<peers::Key> accept;
@@ -425,8 +459,8 @@ void onForget(ble_npl_event*) {
       if (k.addr != req.addr) continue;
       const ble_addr_t a = addrOf(k);
       const int rc = ble_gap_unpair(&a);  // also ends that host's link
-      if (rc != 0) ESP_LOGE(TAG, "unpair %s failed: %d", formatAddr(k.addr).c_str(), rc);
-      result = rc == 0 ? ESP_OK : ESP_FAIL;
+      if (rc != 0) ESP_LOGW(TAG, "unpair %s: %d", formatAddr(k.addr).c_str(), rc);
+      result = rc == 0 || rc == BLE_HS_ENOENT ? ESP_OK : ESP_FAIL;  // ENOENT: it was renewing its keys
       peers::forget(k);
     }
   }
@@ -535,6 +569,7 @@ void onDisconnect(uint16_t conn, int reason) {
     resetGatt = !g_link.encrypted;
   }
   if (t_repairing == conn) t_repairing = BLE_HS_CONN_HANDLE_NONE;
+  if (t_impostor == conn) t_impostor = BLE_HS_CONN_HANDLE_NONE;
   if (t_bondBackup.conn == conn) restoreBondIfLost();
   if (t_handedOff == conn) {
     t_handedOff = BLE_HS_CONN_HANDLE_NONE;
@@ -562,6 +597,13 @@ int onPeerName(uint16_t conn, const ble_gatt_error* err, ble_gatt_attr* attr, vo
 }
 
 void onEncrypted(uint16_t conn, int status) {
+  t_storing = BLE_HS_CONN_HANDLE_NONE;
+  if (t_impostor == conn) {
+    // Nothing was stored, and the link never counts as that host's (Link::trusted).
+    ESP_LOGW(TAG, "refused: a pairing host claimed the identity %s", formatAddr(keyOf(t_impostorId).addr).c_str());
+    ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
+    return;
+  }
   bool guest;
   {
     // NimBLE can report a bonded host's restored encryption before the
@@ -678,8 +720,17 @@ int onRepeatPairing(uint16_t conn) {
   // ignored the keyboard, dropped the link and reconnected, forever. Holding the old keys
   // proves it is the bonded host, so it may renew them without a button press.
   const bool proven = d.sec_state.encrypted && d.sec_state.bonded;
-  if (!proven && !mayPair(window, true, 0)) {
-    ESP_LOGW(TAG, "re-pairing refused outside the pairing window");
+  // Without them it has to be recognised by a private address, which the controller matched to
+  // the bond's identity key: the two addresses differ then. The bare one can be anybody's.
+  const bool privateAddr = std::memcmp(d.peer_ota_addr.val, d.peer_id_addr.val, sizeof d.peer_id_addr.val) != 0;
+  const Proof proof = proven ? Proof::OldKeys : privateAddr ? Proof::PrivateAddress : Proof::None;
+  const bool another = t_bondBackup.conn != BLE_HS_CONN_HANDLE_NONE && t_bondBackup.conn != conn;
+  if (!mayReplaceBond(window, proof, another)) {
+    ESP_LOGW(TAG, "re-pairing of %s refused (window=%d proof=%d)", formatAddr(keyOf(d.peer_id_addr).addr).c_str(),
+             int(window), int(proof));
+    // In the window somebody is waiting: end it now rather than at the host's
+    // 30 s timeout. To pair such a host again, forget it in the app first.
+    if (window) ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
     return BLE_GAP_REPEAT_PAIRING_IGNORE;
   }
   backUpBond(conn, d.peer_id_addr);
@@ -725,6 +776,10 @@ int onGap(ble_gap_event* ev, void*) {
       onDisconnect(ev->disconnect.conn.conn_handle, ev->disconnect.reason);
       return 0;
     case BLE_GAP_EVENT_ENC_CHANGE: onEncrypted(ev->enc_change.conn_handle, ev->enc_change.status); return 0;
+    case BLE_GAP_EVENT_PARING_COMPLETE:
+      // NimBLE stores the keys next and then reports ENC_CHANGE, in the same call.
+      if (ev->pairing_complete.status == 0) t_storing = ev->pairing_complete.conn_handle;
+      return 0;
     case BLE_GAP_EVENT_REPEAT_PAIRING: return onRepeatPairing(ev->repeat_pairing.conn_handle);
     case BLE_GAP_EVENT_SUBSCRIBE: onSubscribe(*ev); return 0;
     case BLE_GAP_EVENT_ADV_COMPLETE:
@@ -754,6 +809,10 @@ int onStoreStatus(ble_store_status_event* ev, void*) {
 }
 
 void onSync() {
+  // Here and not in init(): NimBLE runs ble_store_config_init() again in every
+  // host start-up (ble_hs_pvcy_set_default_irk), just before this call.
+  ble_hs_cfg.store_write_cb = storeWrite;
+  ble_hs_cfg.store_delete_cb = storeDelete;
   int rc = ble_hs_util_ensure_addr(0);
   if (rc == 0) rc = ble_hs_id_infer_auto(0, &t_ownAddrType);
   if (rc != 0) {
@@ -774,7 +833,7 @@ void onSync() {
 void onReset(int reason) {
   ESP_LOGE(TAG, "NimBLE host reset (reason %d)", reason);
   // Store writes need no link; the resolving list is rebuilt from the store on sync.
-  t_repairing = BLE_HS_CONN_HANDLE_NONE;
+  t_repairing = t_storing = t_impostor = BLE_HS_CONN_HANDLE_NONE;
   restoreBondIfLost();
   std::lock_guard<std::mutex> lock(g_mu);
   g_synced = false;

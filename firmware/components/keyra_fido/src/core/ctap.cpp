@@ -408,6 +408,13 @@ uint8_t Authenticator::getAssertion(const uint8_t* p, size_t n, User& user, std:
   if (options && options->find("rk")) return kUnsupportedOption;  // not a GetAssertion option
   // hmac-secret secrets unlock disks and password stores: never without a press.
   if (!up && ext && ext->find("hmac-secret")) return kUnsupportedOption;
+  // A list naming only credentials of other types matches nothing; it is not "any passkey".
+  const bool discoverable = allow == nullptr || allow->items.empty();
+  // up=false is for asking about credentials the platform already knows (CTAP 2.1
+  // "pre-flight"). Without a list it would hand any program on the computer every
+  // passkey of a site it names — IDs, user handles, how many — with no press. The
+  // security key PIN, checked below, is as good as one (2.1 lists passkeys with it).
+  if (!up && discoverable && !pinAuth) return kUnsupportedOption;
 
   bool verified = false;
   if (uint8_t s = userVerification(pinAuth, pinProtocol, cdh->str.data(), uv, false, user, verified); s != kOk)
@@ -426,8 +433,6 @@ uint8_t Authenticator::getAssertion(const uint8_t* p, size_t n, User& user, std:
   if (!residents(res)) return kOther;
 
   std::vector<Found> found;
-  // A list naming only credentials of other types matches nothing; it is not "any passkey".
-  const bool discoverable = allow == nullptr || allow->items.empty();
   // credProtect (CTAP 2.1 §12.1): level 3 needs user verification always,
   // level 2 unless the site named the credential. Others are as if absent.
   auto protectedAway = [&](const Found& f) {

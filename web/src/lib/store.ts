@@ -1,12 +1,12 @@
 // App-wide state: device state polling, session/lock tracking, entries cache, toasts, preferences.
 import { useEffect, useState } from 'preact/hooks';
-import { api, hasCsrf, isAwaiting, setLockedHandler, forgetSession, type Awaiting, type Unlocked } from './api';
+import { ApiError, api, hasCsrf, isAwaiting, setLockedHandler, forgetSession, type Awaiting, type Unlocked } from './api';
 import { detectLang, setLang, t, type Lang, type LangPref } from './i18n';
-import type { BleInfo, DeviceState, EntrySummary } from './types';
+import type { BleInfo, Damage, DeviceState, EntrySummary } from './types';
 import { dropHandOver } from './revealed';
 
 export type ThemePref = 'auto' | 'light' | 'dark';
-export type LockReason = 'idle' | 'button' | 'manual' | 'session' | 'unplugged' | null;
+export type LockReason = 'idle' | 'button' | 'manual' | 'session' | 'unplugged' | 'unreached' | null;
 
 export interface Toast {
   id: number;
@@ -23,6 +23,8 @@ export interface AppState {
   authed: boolean;
   lockReason: LockReason;
   entries: EntrySummary[] | null;
+  /** Accounts that are not in `entries` because Keyra cannot read them (SPEC §6.1). */
+  damaged: Damage | null;
   /** GET /api/ble, refreshed when the Bluetooth link changes (names the device Ready types into). */
   ble: BleInfo | null;
   /** settings.lastBackupAt (unix s, 0 = never; null = not loaded) for the backup reminder (SPEC §12.5). */
@@ -64,6 +66,7 @@ let state: AppState = {
   authed: false,
   lockReason: null,
   entries: null,
+  damaged: null,
   ble: null,
   backupAt: null,
   bothSequence: '',
@@ -157,23 +160,22 @@ function becameLocked(d: DeviceState | null): void {
   if (!state.authed) return;
   forgetSession();
   dropHandOver();
-  setState({ authed: false, lockReason: lockReasonNow(d), entries: null, ble: null, backupAt: null, bothSequence: '' });
+  setState({ authed: false, lockReason: lockReasonNow(d), entries: null, damaged: null, ble: null, backupAt: null, bothSequence: '' });
   manualLock = false;
 }
 
 // ---------- polling ----------
 
 let fastHolds = 0;
-// SPEC §12.6a: the request this tab waits on; each poll asks where it stands.
-let tracked: string | null = null;
+// SPEC §12.6a: the requests this tab waits on; each poll asks where the newest stands. One under it (an
+// account behind the editor) has its turn when that one is done, and learns it was replaced.
+const tracked: string[] = [];
 
 /** Polls ask about `requestId` until the returned release function is called. */
 export function trackRequest(requestId: string): () => void {
-  tracked = requestId;
+  tracked.push(requestId);
   pollNow();
-  return () => {
-    if (tracked === requestId) tracked = null;
-  };
+  return () => void tracked.splice(tracked.indexOf(requestId), 1);
 }
 let inFlight = false;
 let rerun = false;
@@ -210,14 +212,23 @@ export async function pollNow(): Promise<void> {
   inFlight = true;
   try {
     const sent = Date.now();
-    const d = await api.state(tracked);
+    const d = await api.state(tracked[tracked.length - 1] ?? null);
     const authed = d.unlocked && d.session && hasCsrf();
     if (state.authed && !authed) becameLocked(d);
     const linkChanged = state.device?.host.ble !== d.host.ble;
     // Said here, not by the erase screen: the app routes to Welcome (and closes that screen)
     // as soon as a poll shows the reset, often before the screen sees its press result.
     const erased = !!state.device?.initialized && !d.initialized;
-    setState({ device: d, deviceAt: sent, online: true });
+    // The session of a reloaded page comes back with the first poll that gets through.
+    const resumed = authed && !state.authed;
+    setState({ device: d, deviceAt: sent, online: true, authed });
+    // Keyra answers again, and is locked (its button was held): say so.
+    if (state.lockReason === 'unreached' && !d.unlocked) setState({ lockReason: 'button' });
+    if (resumed) {
+      void loadEntries();
+      void loadBle();
+      void loadBackupAt();
+    }
     if (erased) toast(t('eraseDone'), 'ok');
     // Once per page: Keyra restarted after its supply dipped (often a phone's USB port).
     if (d.device.powerDip && !powerDipTold) {
@@ -252,15 +263,7 @@ export function startApp(): void {
     }
   });
   matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => applyDocumentPrefs());
-  void pollNow().then(() => {
-    const d = state.device;
-    if (d && d.unlocked && d.session && hasCsrf()) {
-      setState({ authed: true });
-      void loadEntries();
-      void loadBle();
-      void loadBackupAt();
-    }
-  });
+  void pollNow();
 }
 
 // ---------- session ----------
@@ -287,10 +290,15 @@ async function opened(r: Awaiting | Unlocked): Promise<Awaiting | null> {
   return null;
 }
 
+/** What the vault answered, unless it locked meanwhile: nothing of it stays in the page after a lock. */
+function setOpen(patch: Partial<AppState>): void {
+  if (state.authed) setState(patch);
+}
+
 export async function loadBackupAt(): Promise<void> {
   try {
     const s = await api.settings();
-    setState({ backupAt: s.lastBackupAt ?? 0, bothSequence: s.bothSequence ?? '' });
+    setOpen({ backupAt: s.lastBackupAt ?? 0, bothSequence: s.bothSequence ?? '' });
   } catch {
     // Locked/offline: no reminder.
   }
@@ -298,18 +306,21 @@ export async function loadBackupAt(): Promise<void> {
 
 export async function lockNow(): Promise<void> {
   manualLock = true;
+  let locked = true;
   try {
     await api.lock();
-  } catch {
-    // Already locked or unreachable: either way the session is gone on our side.
+  } catch (e) {
+    locked = e instanceof ApiError && e.code === 'locked'; // already locked
   }
   becameLocked(state.device);
+  // This page forgot the session either way, but Keyra itself may still be open: never claim it is not.
+  if (!locked) setState({ lockReason: 'unreached' });
   void pollNow();
 }
 
 export async function loadBle(): Promise<void> {
   try {
-    setState({ ble: await api.ble() });
+    setOpen({ ble: await api.ble() });
   } catch {
     // Locked/offline are handled elsewhere; Ready simply names no device.
   }
@@ -317,7 +328,8 @@ export async function loadBle(): Promise<void> {
 
 export async function loadEntries(): Promise<void> {
   try {
-    setState({ entries: await api.entries() });
+    const { entries, damaged = null } = await api.entries();
+    setOpen({ entries, damaged });
   } catch {
     // 401 is handled by the locked handler; network errors surface via the connection banner.
   }

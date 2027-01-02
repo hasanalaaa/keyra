@@ -1,4 +1,4 @@
-add_executable(keyra_api_actions_test actions_test.cpp ../src/actions.cpp)
+add_executable(keyra_api_actions_test actions_test.cpp ../src/actions.cpp ../../keyra_io/src/button_classifier.cpp)
 add_executable(keyra_api_sessions_test sessions_test.cpp ../src/sessions.cpp)
 add_executable(keyra_api_routes_test routes_test.cpp ../src/routes.cpp ../src/clock.cpp ../src/validate.cpp
                ../../keyra_ble/src/policy.cpp)
@@ -37,6 +37,8 @@ foreach(t actions sessions routes trust tokens host_match companion tags records
   target_include_directories(keyra_api_${t}_test PRIVATE ../src)
   add_test(NAME keyra_api_${t} COMMAND keyra_api_${t}_test)
 endforeach()
+# Presses timed as the button task times them (keyra_io).
+target_include_directories(keyra_api_actions_test PRIVATE ../../keyra_io/src)
 # FreeText wipes itself with vault::wipe (the library comes from keyra_vault/host_test).
 target_link_libraries(keyra_api_actions_test PRIVATE keyra_vault_host)
 target_link_libraries(keyra_api_typetext_test PRIVATE keyra_vault_host keyra_hid_keymap)

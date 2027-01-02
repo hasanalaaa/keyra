@@ -28,6 +28,8 @@ function BackupPart() {
   const [passkeys, setPasskeys] = useState<boolean | null>(null);
   const [latest, setLatest] = useState<Blob | null>(null);
   const [result, setResult] = useState<'backupMatch' | 'backupMismatch' | 'backupChecking' | null>(null);
+  // Keyra refused before any press: damaged data would be missing, or the file too big to restore.
+  const [refused, setRefused] = useState<'corrupt' | 'full' | null>(null);
   const compare = async (file: File) => {
     if (!latest) return;
     setResult('backupChecking');
@@ -45,15 +47,16 @@ function BackupPart() {
       .catch((e) => !isLockedError(e) && toast(errorText(e), 'error'));
   }, []);
 
-  const download = async () => {
+  const download = async (partial = false) => {
     setLatest(null);
     setResult(null);
+    setRefused(null);
     setBusy(true);
     try {
-      const blob = await gate.run(() => api.backup(pass));
+      const blob = await gate.run(() => api.backup(pass, partial));
       if (!blob) return;
       const d = new Date();
-      const name = `keyra-backup-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}.json`;
+      const name = `keyra-backup-${partial ? 'partial-' : ''}${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}.json`;
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
       a.download = name;
@@ -61,12 +64,14 @@ function BackupPart() {
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-      setState({ backupAt: Math.floor(Date.now() / 1000) });
+      if (!partial) setState({ backupAt: Math.floor(Date.now() / 1000) });
       setLatest(blob);
       toast(t('backupSaved'), 'ok');
       setPass('');
     } catch (e) {
-      if (!isLockedError(e)) toast(errorText(e), 'error');
+      const code = e instanceof ApiError ? e.code : '';
+      if (code === 'full' || (code === 'corrupt' && !partial)) setRefused(code);
+      else if (!isLockedError(e)) toast(errorText(e), 'error');
     } finally {
       setBusy(false);
     }
@@ -101,6 +106,7 @@ function BackupPart() {
             </>
           }
         />
+        {refused === 'full' && <Notice tone="err">{t('backupTooBig')}</Notice>}
         <Button icon="download" full loading={busy} disabled={!ok} onClick={() => void download()}>
           {t('backupButton')}
         </Button>
@@ -117,6 +123,14 @@ function BackupPart() {
         )}
         {result && <p role="status">{t(result)}</p>}
       </div>
+      {refused === 'corrupt' && (
+        <Alert
+          title={t('backupPartialTitle')}
+          body={t('backupPartialBody')}
+          actions={[{ label: t('backupPartial'), variant: 'primary', run: () => void download(true) }]}
+          onCancel={() => setRefused(null)}
+        />
+      )}
     </section>
   );
 }
@@ -144,7 +158,7 @@ function RestorePart() {
       });
       setPass('');
       setFile(null);
-    } else if (k === 'failed') setError(t('restoreWrong'));
+    } else if (k === 'failed') toast(t('restoreFailed'), 'error'); // passphrase and file were checked before the press
     else if (k === 'expired' || k === 'cancelled') toast(t('cancelled'));
   }, [presence.phase.kind]);
 

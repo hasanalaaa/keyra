@@ -43,11 +43,19 @@ class LittleFsStorage : public Storage {
 inline constexpr char kTailLabel[] = "vaulttail";
 const esp_partition_t* registerTail();
 
-// Unlock-failure counter in NVS namespace "keyra_v".
+// An unlock-failure counter (one key) and the marks "moved" and "damaged" in NVS namespace "keyra_v".
 class NvsCounter : public Counter {
  public:
+  explicit NvsCounter(const char* key) : key_(key) {}
   bool load(uint32_t& value) override;
   bool store(uint32_t value) override;
+  bool loadMoved(bool& moved) override;
+  bool storeMoved() override;
+  bool loadDamaged(bool& damaged) override;
+  bool storeDamaged(bool damaged) override;
+
+ private:
+  const char* key_;
 };
 
 // PSA Crypto API (TF-PSA-Crypto in ESP-IDF 6, hardware SHA/AES underneath).
@@ -61,6 +69,7 @@ class PsaCrypto : public Crypto {
   Open gcmOpen(const uint8_t key[32], const uint8_t iv[12], const uint8_t* aad, size_t aadLen,
                const uint8_t* in, size_t n, uint8_t* out) override;
   std::unique_ptr<Aead> gcmStream(const uint8_t key[32], const uint8_t iv[12], bool encrypt) override;
+  bool aesBlock(const uint8_t key[32], const uint8_t in[16], uint8_t out[16]) override;
   bool hmac(Hash h, const uint8_t* key, size_t keyLen, const uint8_t* msg, size_t msgLen,
             uint8_t* out, size_t* outLen) override;
 };

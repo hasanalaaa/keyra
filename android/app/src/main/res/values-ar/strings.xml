@@ -83,6 +83,9 @@
     <string name="err_not_found">هذا الحساب غير متاح لرمز الوصول.</string>
     <string name="err_forbidden">هذا الرمز لا يسمح بذلك. أنشئ رمزًا من نوع \"تطبيق\".</string>
     <string name="err_no_time">ساعة Keyra غير مضبوطة، لذلك لا يستطيع توليد رمز التحقق بعد.</string>
+    <string name="err_ble_disabled">البلوتوث مطفأ في Keyra. شغّله من تطبيق الويب ثم حاول مجددًا.</string>
+    <string name="err_bonds_full">Keyra مقترن بأربعة أجهزة، وهذا أقصى عدد. احذف جهازًا منها في تطبيق الويب ثم حاول مجددًا.</string>
+    <string name="err_ble_unavailable">البلوتوث لا يعمل في Keyra. افصل Keyra ووصّله من جديد ثم حاول مجددًا.</string>
     <string name="err_not_cancelled">لا يوجد طلب يخصك ينتظر ضغطة الزر.</string>
     <string name="err_entry_changed">تغيّر الحساب بعد طلبك، فلم يُكتب شيء. اطلب الكتابة من جديد.</string>
     <string name="err_no_usb">Keyra غير موصول بالكمبيوتر عبر USB. وصّله وحاول مجددًا.</string>

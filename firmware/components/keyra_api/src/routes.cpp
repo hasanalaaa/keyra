@@ -231,23 +231,23 @@ bool countsAsActivity(Method m, Route r) {
   return !(m == Method::Get && (r == Route::ListEntries || r == Route::EntryTotp || r == Route::GetBle));
 }
 
-bool isOwnHost(std::string_view host, std::string_view homeIp) {
+bool isOwnHost(std::string_view host, std::string_view homeIp, std::string_view apIp) {
   if (host.empty()) return true;  // HTTP/1.0 clients: nothing to redirect on
   if (host.front() != '[') {
     const size_t colon = host.rfind(':');
     if (colon != std::string_view::npos) host = host.substr(0, colon);
   }
   if (!host.empty() && host.back() == '.') host.remove_suffix(1);
-  return host == "192.168.4.1" || (!homeIp.empty() && host == homeIp) || equalsIgnoreCase(host, "keyra.local") ||
+  return host == apIp || (!homeIp.empty() && host == homeIp) || equalsIgnoreCase(host, "keyra.local") ||
          equalsIgnoreCase(host, "keyra");
 }
 
-bool isAllowedOrigin(std::string_view origin, bool present, std::string_view homeIp) {
+bool isAllowedOrigin(std::string_view origin, bool present, std::string_view homeIp, std::string_view apIp) {
   if (!present) return true;  // non-browser clients and same-origin GET-style requests
   constexpr std::string_view kScheme = transport::kScheme;
   if (origin.substr(0, kScheme.size()) != kScheme) return false;  // includes "null"
   origin.remove_prefix(kScheme.size());
-  return !origin.empty() && origin.find('/') == std::string_view::npos && isOwnHost(origin, homeIp);
+  return !origin.empty() && origin.find('/') == std::string_view::npos && isOwnHost(origin, homeIp, apIp);
 }
 
 bool isExtensionOrigin(std::string_view origin) {
@@ -259,8 +259,9 @@ bool isExtensionOrigin(std::string_view origin) {
   return false;
 }
 
-bool isAllowedOriginFor(Route r, std::string_view origin, bool present, std::string_view homeIp) {
-  return isAllowedOrigin(origin, present, homeIp) || (present && isAgent(r) && isExtensionOrigin(origin));
+bool isAllowedOriginFor(Route r, std::string_view origin, bool present, std::string_view homeIp,
+                        std::string_view apIp) {
+  return isAllowedOrigin(origin, present, homeIp, apIp) || (present && isAgent(r) && isExtensionOrigin(origin));
 }
 
 std::optional<Probe> probeFor(std::string_view path) {

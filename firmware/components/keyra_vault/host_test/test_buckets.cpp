@@ -120,10 +120,10 @@ TEST(bucket_format) {
   CHECK(bucket::path(0x1f) == "b/1f.bin" && bucket::stagedPath(0x1f) == "b/1f.new");
 }
 
-// A bucket that does not parse fails the unlock (Corrupt, like a damaged entry
-// file), is never rewritten (that would drop its other entries), and leaves
-// every other bucket working.
-TEST(damaged_bucket_is_corrupt_and_never_rewritten) {
+// A bucket that does not parse is never rewritten (that would drop its other
+// entries) and leaves every other bucket working, also at the next unlock
+// (which it failed up to 0.4.7; more in test_damage.cpp).
+TEST(damaged_bucket_is_never_rewritten_and_keeps_nobody_out) {
   auto r = readyBuckets();
   for (int i = 0; i < 300; ++i) {
     Entry e = sample("e" + std::to_string(i));
@@ -146,7 +146,11 @@ TEST(damaged_bucket_is_corrupt_and_never_rewritten) {
   other.notes = "elsewhere";
   CHECK((*r)->put(other) == Status::Ok);
   (*r)->lock();
-  CHECK((*r)->unlock(kPass, nullptr) == Status::Corrupt && !(*r)->unlocked());
+  CHECK((*r)->unlock(kPass, nullptr) == Status::Ok);
+  CHECK(entriesOf(*r->v).size() == before.entries.size() - c.ids.size());
+  CHECK((*r)->get(c.ids[0], e) == Status::NotFound && (*r)->damage().files == 1);
+  CHECK(r->storage.files[path] == damaged);
+  (*r)->lock();
   r->storage.files[path].pop_back();
   CHECK((*r)->unlock(kPass, nullptr) == Status::Ok);
   auto now = stateOf(*r->v);
@@ -155,7 +159,8 @@ TEST(damaged_bucket_is_corrupt_and_never_rewritten) {
   // A damaged record (here its tag) is caught by its own authentication.
   r->storage.files[path][r->storage.files[path].size() - 1] ^= 1;
   (*r)->lock();
-  CHECK((*r)->unlock(kPass, nullptr) == Status::Corrupt);
+  CHECK((*r)->unlock(kPass, nullptr) == Status::Ok);
+  CHECK(entriesOf(*r->v).size() == before.entries.size() - 1 && (*r)->damage().accounts == 1);
   wipe(e), wipe(other);
 }
 

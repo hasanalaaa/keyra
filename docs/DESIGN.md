@@ -770,7 +770,7 @@ range with firmware; UI never offers 0 so the "ready" light can't be turned off)
 | tab titles | | الكتابة · الأمان · الجهاز | Type · Security · Device |
 | Keyra | name (text) | اسم الجهاز | Device name |
 | | Wi-Fi (sub-sheet) | شبكة Wi‑Fi | Wi‑Fi network |
-| Security | Auto-lock (list) | القفل التلقائي — بعد {n} دقيقة | Auto-lock — after {n} min |
+| Security | Auto-lock (list) | القفل التلقائي — بعد {c} | Auto-lock — after {c} |
 | | Change passphrase (sheet: current/new/confirm) | تغيير العبارة الرئيسية | Change master passphrase |
 | | Lock now (button) | اقفل الآن | Lock now |
 | Typing | Speed (segmented) | سرعة الكتابة: بطيئة · عادية · سريعة | Typing speed: Slow · Normal · Fast |
@@ -818,9 +818,10 @@ In-flight Ready/forms are discarded; Add/Edit drafts are **not** saved anywhere 
 | Key | العربية | English |
 |---|---|---|
 | title | الخزنة مقفلة | Vault locked |
-| reason idle | قُفلت بعد {n} دقيقة من عدم النشاط. | Locked after {n} minutes of inactivity. |
+| reason idle | قُفلت بعد {c} من عدم النشاط. | Locked after {c} of inactivity. |
 | reason button | قُفلت بزرّ Keyra. | Locked with Keyra's button. |
 | reason manual | قفلتَ الخزنة. | You locked the vault. |
+| Keyra out of reach | لم يستجب Keyra. قد يكون ما زال مفتوحاً. اضغط زرّه مطوّلاً ثانيتين لقفله. | Keyra didn't answer. It may still be unlocked. Hold its button for 2 seconds to lock it. |
 | reason session | انتهت الجلسة. افتح الخزنة من جديد. | Your session ended. Unlock again. |
 | button | فتح | Unlock |
 

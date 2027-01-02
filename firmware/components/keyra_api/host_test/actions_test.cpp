@@ -3,6 +3,7 @@
 #include <memory>
 
 #include "actions.hpp"
+#include "button_classifier.hpp"
 #include "keyra_test.hpp"
 #include "rig.hpp"
 
@@ -171,9 +172,17 @@ void lockDropsSessionItemsOnly() {
   m.dropSessionItems();
   CHECK(!m.presence().has_value());
 
-  m.awaitPresence(Op::FactoryReset, [] { return true; }, "s");
+  m.tryAwaitPresence(Op::FactoryReset, [] { return true; });
   m.dropSessionItems();
   CHECK(m.presence().has_value());  // works without a session by design
+  CHECK(m.onButton(Button::Long, false, g_now).effect == Effect::Cancelled);
+
+  // One a signed-in browser armed ends with its session (SPEC §12.5a), or the
+  // next press after the lock would erase Keyra.
+  m.awaitPresence(Op::FactoryReset, [] { return true; }, "s");
+  m.dropSessionItems();
+  CHECK(!m.presence().has_value());
+  CHECK(m.opResult() && m.opResult()->op == Op::FactoryReset && m.opResult()->code == OpCode::Cancelled);
 }
 
 void failureFlashesError() {
@@ -736,6 +745,76 @@ void stalePressesDoNothing() {
   CHECK(s.onButton(Button::Short, true, g_now).effect == Effect::Run);
 }
 
+// A finger already on the button when a request appears was not put there for
+// it: the press approves only what waited when it began. A long press still
+// refuses or locks whatever there is when it is recognised.
+void pressBegunBeforeARequestIsNotForIt() {
+  using keyra::io::ButtonClassifier;
+  using keyra::io::Press;
+  auto m = make();
+  ButtonClassifier button;
+  Decision d;
+  // The button task every 10 ms; a press goes to the machine as runtime.cpp sends it.
+  const auto hold = [&](bool down, int ms) {
+    for (int t = 0; t < ms; t += 10, g_now += 10) {
+      const Press p = button.update(down, static_cast<uint32_t>(g_now));
+      if (p != Press::None) d = m.onButton(p == Press::Short ? Button::Short : Button::Long, true, button.madeAt());
+    }
+  };
+  for (const bool typing : {true, false}) {
+    hold(false, 100);
+    hold(true, 200);
+    if (typing) m.arm(req(1), "s");
+    else m.awaitPresence(Op::Restore, [] { return true; }, "s");
+    d.effect = Effect::Blink;
+    hold(true, 200);
+    hold(false, 100);  // released 200 ms after the request appeared
+    CHECK(d.effect == Effect::None);
+    CHECK(typing ? m.pending().has_value() : m.presence().has_value());  // still waits for its own press
+    hold(true, 200);
+    hold(false, 100);
+    CHECK(d.effect == (typing ? Effect::Run : Effect::Approve));
+    if (typing) m.typingFinished(d.run, Code::Typed);
+    else m.commitFinished(true);
+  }
+  hold(true, 200);
+  m.arm(req(2), "s");
+  hold(true, 1500);
+  CHECK(d.effect == Effect::Cancelled && !m.pending().has_value());
+  hold(false, 100);
+  hold(true, 1600);
+  CHECK(d.effect == Effect::Lock);
+}
+
+// A website waiting for Keyra to be unlocked cannot be answered by a press;
+// the browser that is about to unlock it can. Never an erase.
+void browserComesBeforeALockedPasskey() {
+  auto m = make();
+  CHECK(!m.comesBeforeFido(false));  // nothing else waits
+  m.tryAwaitPresence(Op::TrustBrowser, [] { return true; });
+  CHECK(m.comesBeforeFido(false));
+  CHECK(!m.comesBeforeFido(true));  // unlocked: the website can be answered, and is
+  g_now += kExpiryMs;
+  CHECK(!m.comesBeforeFido(false));
+  m.tryAwaitPresence(Op::FactoryReset, [] { return true; });
+  CHECK(!m.comesBeforeFido(false));
+  m.onButton(Button::Long, false, g_now);
+  m.tryAwaitPresence(Op::Setup, [] { return true; });
+  CHECK(m.comesBeforeFido(false));
+}
+
+// SPEC §17: what an app's token asks to save is shown with the token's name.
+void waitingOpNamesItsOwner() {
+  auto m = make();
+  m.awaitPresence(Op::AgentSave, [] { return true; }, "token:7");
+  CHECK(m.presence() && m.presence()->owner == "token:7");
+  const Decision d = m.onButton(Button::Short, true, g_now);
+  CHECK(m.presence() && !m.presence()->awaiting && m.presence()->owner.empty());
+  m.commitFinished(d.commit());
+  m.tryAwaitPresence(Op::Setup, [] { return true; });
+  CHECK(m.presence()->owner.empty());
+}
+
 // ---------- requestId (SPEC §12.6a) ----------
 
 using W = Machine::Withdraw;
@@ -906,6 +985,9 @@ int main() {
   sequenceKeepsItsRequestId();
   requestIdShape();
   stalePressesDoNothing();
+  pressBegunBeforeARequestIsNotForIt();
+  browserComesBeforeALockedPasskey();
+  waitingOpNamesItsOwner();
   tokenTracksItsOwnRequest();
   pendingCarriesPageHost();
   sequencePartStaysTracked();

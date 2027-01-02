@@ -17,7 +17,7 @@ namespace keyra::net {
 namespace {
 
 const char* TAG = "dns";
-constexpr std::array<uint8_t, 4> kAnswer = {kApIp >> 24, (kApIp >> 16) & 0xFF, (kApIp >> 8) & 0xFF, kApIp & 0xFF};
+const std::atomic<uint32_t>* g_apIp = nullptr;  // set before the task starts
 // Bounded so a query flood cannot starve other tasks of the same priority.
 constexpr int kMaxPerWake = 32;
 
@@ -42,8 +42,10 @@ void dnsTask(void* arg) {
         break;
       }
       // Belt and braces next to the AP-only bind: never answer the home network.
-      if (!inApSubnet(ntohl(from.sin_addr.s_addr))) continue;
-      const size_t len = dns::reply(in, static_cast<size_t>(n), kAnswer, out, sizeof out);
+      const uint32_t ap = *g_apIp;
+      if (!inApSubnet(ntohl(from.sin_addr.s_addr), ap)) continue;
+      const std::array<uint8_t, 4> answer = {uint8_t(ap >> 24), uint8_t(ap >> 16), uint8_t(ap >> 8), uint8_t(ap)};
+      const size_t len = dns::reply(in, static_cast<size_t>(n), answer, out, sizeof out);
       // Non-blocking send: when the stack is out of buffers the client simply retries.
       if (len > 0) sendto(fd, out, len, MSG_DONTWAIT, reinterpret_cast<sockaddr*>(&from), fromLen);
     }
@@ -52,7 +54,8 @@ void dnsTask(void* arg) {
 
 }  // namespace
 
-esp_err_t startDns() {
+esp_err_t startDns(const std::atomic<uint32_t>& apIp) {
+  g_apIp = &apIp;
   const int fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
   if (fd < 0) {
     ESP_LOGE(TAG, "socket failed: errno %d", errno);
@@ -62,8 +65,9 @@ esp_err_t startDns() {
   addr.sin_family = AF_INET;
   addr.sin_port = htons(53);
   // Bound to the AP address, not INADDR_ANY: the catch-all resolver must only
-  // exist on Keyra's own Wi-Fi, never on the home network (SPEC §8.2).
-  addr.sin_addr.s_addr = htonl(kApIp);
+  // exist on Keyra's own Wi-Fi, never on the home network (SPEC §8.2). When the
+  // AP moves, lwIP rebinds the socket itself (udp_netif_ip_addr_changed).
+  addr.sin_addr.s_addr = htonl(apIp);
   if (bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof addr) < 0 ||
       fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK) < 0) {
     ESP_LOGE(TAG, "bind/fcntl failed: errno %d", errno);

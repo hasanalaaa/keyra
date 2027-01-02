@@ -1,4 +1,4 @@
-import type { AccessToken, NfcTag, NewNfcTag, BleInfo, DeviceState, Keyboard, Entry, HostOs, EntryInput, ActivityEvent, EntrySummary, Health, Network, PasskeyList, UpdateCheck, RecoveryInfo, Settings, Totp, TrustedBrowser, TypeTextRequest, TypeWhat, Pending, PresenceOp, NvsReset } from './types';
+import type { AccessToken, NfcTag, NewNfcTag, BleInfo, Damage, DeviceState, Keyboard, Entry, HostOs, EntryInput, ActivityEvent, EntrySummary, Health, Network, PasskeyList, UpdateCheck, RecoveryInfo, Settings, Totp, TrustedBrowser, TypeTextRequest, TypeWhat, Pending, PresenceOp, NvsReset } from './types';
 import { generateRequest, type GenSettings } from './generator';
 
 export class ApiError extends Error {
@@ -50,10 +50,10 @@ async function request(method: string, path: string, body?: unknown, timeoutMs =
   // factory-reset: open while locked (a forgotten passphrase), a session's request once unlocked (SPEC §5).
   if (method !== 'GET' && csrf && (!OPEN.has(path) || path === '/factory-reset')) headers['X-Keyra-CSRF'] = csrf;
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  let timer = setTimeout(() => ctl.abort(), timeoutMs);
   let res: Response;
   try {
-    res = await fetch(`/api${path}`, {
+    const r = await fetch(`/api${path}`, {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -61,6 +61,17 @@ async function request(method: string, path: string, body?: unknown, timeoutMs =
       cache: 'no-store',
       signal: ctl.signal,
     });
+    // The body has a time limit too: one that stalls (Keyra went out of range) would otherwise never
+    // end, and with it the polling that waits for it. Each piece starts it again, so a large backup
+    // over slow Wi-Fi is not cut off.
+    const parts: BlobPart[] = [];
+    const reader = r.body?.getReader();
+    for (let p = await reader?.read(); p && !p.done; p = await reader?.read()) {
+      parts.push(p.value);
+      clearTimeout(timer);
+      timer = setTimeout(() => ctl.abort(), timeoutMs);
+    }
+    res = new Response(r.status === 204 ? null : new Blob(parts), r);
   } catch {
     throw new ApiError(0, 'network', 'Network error');
   } finally {
@@ -182,7 +193,7 @@ export const api = {
       setCsrf(null);
     }
   },
-  entries: async () => (await json<{ entries: EntrySummary[] }>('GET', '/entries')).entries,
+  entries: () => json<{ entries: EntrySummary[]; damaged?: Damage }>('GET', '/entries'),
   entry: (id: number) => json<Entry>('GET', `/entries/${id}`),
   /** 200 → the entry with its secrets; 202 → press Keyra's button, then call again (SPEC §12.3). */
   reveal: (id: number) => json<Entry | Awaiting>('POST', `/entries/${id}/reveal`),
@@ -221,9 +232,13 @@ export const api = {
     return json<Settings | Awaiting>('PUT', '/settings', s);
   },
   passphrase: (current: string, next: string) => json<void>('POST', '/passphrase', { current, next }, 30000),
-  /** Blob → the file; Awaiting → press Keyra's button, then call again (SPEC §12.3). */
-  async backup(passphrase: string): Promise<Blob | Awaiting> {
-    const res = await request('POST', '/backup', { passphrase }, 60000);
+  /**
+   * Blob → the file; Awaiting → press Keyra's button, then call again (SPEC §12.3). Before any press:
+   * 500 corrupt when damaged data would be missing from it (`partial` accepts that), 507 full when it
+   * would be too big to restore.
+   */
+  async backup(passphrase: string, partial = false): Promise<Blob | Awaiting> {
+    const res = await request('POST', '/backup', partial ? { passphrase, partial } : { passphrase }, 60000);
     if (res.status === 202) return (await res.json()) as Awaiting;
     return res.blob();
   },

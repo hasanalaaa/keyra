@@ -15,6 +15,9 @@ esp_err_t load();  // reads NVS once at boot; a corrupt blob starts empty (logge
 // Id of the trusted browser whose `kt` cookie this request carries (lastSeen is
 // updated), or 0. `token` receives the cookie value so the caller can renew it.
 uint32_t recognise(httpd_req_t* r, std::string& token);
+// Whether it does, and nothing else: for attempts that may fail or be refused,
+// which must not cost a flash write each.
+bool known(httpd_req_t* r);
 
 // Unlock through the home network from a browser not trusted yet: arms the
 // trust_browser op (never displacing another item), gives the browser a fresh

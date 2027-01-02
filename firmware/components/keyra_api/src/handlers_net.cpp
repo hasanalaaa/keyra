@@ -48,6 +48,8 @@ void addState(cJSON* state, net::Via via, bool session) {
   cJSON* ap = cJSON_AddObjectToObject(n, "ap");
   cJSON_AddBoolToObject(ap, "on", st.apOn);
   cJSON_AddStringToObject(ap, "ssid", session || via == net::Via::Ap ? settings::ssid(s).c_str() : "");
+  // Where Keyra's own Wi-Fi is now; not always 192.168.4.1 (SPEC §8.2).
+  cJSON_AddStringToObject(ap, "ip", session || via == net::Via::Ap ? st.apIp.c_str() : "");
   cJSON_AddNumberToObject(ap, "clients", session ? st.apClients : 0);
   if (session && st.homeEnabled) {
     cJSON* h = cJSON_AddObjectToObject(n, "home");

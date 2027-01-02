@@ -19,9 +19,6 @@ fun newBond(before: List<Bond>, after: List<Bond>): Bond? {
     return after.filter { it.addr.uppercase() !in known }.singleOrNull()
 }
 
-/**
- * A chosen Bluetooth target that Keyra no longer knows (forgotten in its web app) falls back to
- * Keyra's own choice rather than failing every request with not_found.
- */
+/** [target], or null when it is a Bluetooth device that Keyra no longer knows (forgotten in its web app). */
 fun stillValid(target: String?, bonds: List<Bond>): String? =
     if (target == null || target == "usb" || bonds.any { it.addr.equals(target, ignoreCase = true) }) target else null

@@ -29,16 +29,18 @@ that returns one.
   Keyra to arm (`both` from the username field, `password` from the password
   field, `username` on a username-only step), you return to the field and
   press Keyra's button, and Keyra types into **this phone** as a Bluetooth
-  keyboard (never into a computer on USB: until this phone is chosen, nothing
-  is armed and the app says how to choose it). Choices
+  keyboard (never into a computer on USB: until this phone is chosen, or once
+  Keyra has forgotten it, nothing is armed and the app says how to choose it). Choices
   made with "Choose a login…" can be remembered for that app or site; the
   picker shows the app's package next to its name, since any app can call
   itself "GitHub". Package names are never used to guess a login, and fields
   of a frame from another domain inside the page are ignored.
 - **Save**: after a sign-in or sign-up Android offers "Save to Keyra"; the app
-  shows what will be saved and sends it once to `/api/agent/save`; Keyra stores
-  it only when you press its button. The values live in that screen's memory
-  only.
+  shows what will be saved and sends it to `/api/agent/save`; Keyra stores it
+  only when you press its button. If Keyra does not take it (locked, busy, out
+  of reach) the screen stays for another try. The values live in that screen's
+  memory only. From a change-password form the new password is saved, not the
+  old one.
 - English and Arabic (right-to-left), light and dark (follows the system).
 - Jetpack Compose with Material 3, styled to the brand
   ([docs/brand/BRAND.md](../docs/brand/BRAND.md), "Graphite & Ivory"):
