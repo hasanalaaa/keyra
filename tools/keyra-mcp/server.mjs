@@ -10,6 +10,7 @@
 // "typed", "denied" or "expired"). No endpoint this token can reach returns a
 // password, a username or a 2FA secret, so no tool result can contain one.
 import { createInterface } from 'node:readline';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 function origin(input) {
   let u;
@@ -66,8 +67,6 @@ class KeyraError extends Error {
     this.retryAfterMs = retryAfterMs;
   }
 }
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function call(method, path, body) {
   if (!URL_BASE) throw new KeyraError(0, 'invalid_address', 'Use a local HTTP origin or a trusted HTTPS origin.');
@@ -144,17 +143,17 @@ async function listLogins(args) {
 // the token's last request, which this lock keeps unambiguous too.
 let typing = false;
 
-async function typeLogin(args) {
+async function typeLogin(args, signal) {
   if (typing) throw new KeyraError(0, 'local_busy', 'Another keyra_type_login request is still waiting for the press on Keyra. Wait for its result, then try again.');
   typing = true;
   try {
-    return await armAndWait(args);
+    return await armAndWait(args, signal);
   } finally {
     typing = false;
   }
 }
 
-async function armAndWait(args) {
+async function armAndWait(args, signal) {
   if (!Number.isInteger(args.id) || args.id < 1) throw new KeyraError(400, 'invalid', '"id" must be a login id from keyra_list_logins.');
   const body = { id: args.id, what: args.what ?? 'both' };
   if (typeof args.submit === 'boolean') body.submit = args.submit;
@@ -162,17 +161,29 @@ async function armAndWait(args) {
   const armed = await callPatient('POST', '/type', body);
   const rid = requestIdOf(armed);
   const deadline = Date.now() + (armed.expiresIn ?? 60000) + 5000;
+  let lost = false;
   while (Date.now() < deadline) {
-    await sleep(POLL_MS);
-    const s = await callPatient('GET', rid ? `/status?requestId=${rid}` : '/status');
+    await sleep(POLL_MS, undefined, { signal }).catch(() => {});
+    if (signal.aborted) break;
+    let s;
+    try {
+      s = await callPatient('GET', rid ? `/status?requestId=${rid}` : '/status');
+      lost = false;
+    } catch (e) {
+      // A missed answer says nothing about the press, and Keyra still waits for it: ask again.
+      if (e.code !== 'network' && e.code !== 'rate_limited') throw e;
+      lost = true;
+      continue;
+    }
     if (s.state === 'typed') return 'typed';
     if (s.state === 'expired') return 'expired';
     if (s.state === 'cancelled') return s.code === 'superseded' ? 'denied: replaced by a newer request' : 'denied';
     if (s.state === 'failed') return `denied: Keyra could not type (${s.code ?? 'failed'})`;
     if (s.state === 'none') return 'denied';
   }
-  // Keyra stopped answering about it: withdraw it (only it) so a later press types nothing.
+  // Nobody waits for it any more: withdraw it (only it) so a later press types nothing.
   await call('POST', '/cancel', rid ? { requestId: rid } : undefined).catch(() => {});
+  if (lost) throw new KeyraError(0, 'lost', 'Keyra stopped answering while it waited for the press, so it is not known whether it typed. Ask the user.');
   return 'expired';
 }
 
@@ -182,9 +193,9 @@ function requestIdOf(armed) {
   return typeof r === 'string' && /^[0-9a-f]{32}$/.test(r) ? r : null;
 }
 
-async function callTool(name, args) {
+async function callTool(name, args, signal) {
   try {
-    const text = name === 'keyra_list_logins' ? await listLogins(args) : await typeLogin(args);
+    const text = name === 'keyra_list_logins' ? await listLogins(args) : await typeLogin(args, signal);
     return { content: [{ type: 'text', text }], isError: false };
   } catch (e) {
     return { content: [{ type: 'text', text: explain(e) }], isError: true };
@@ -197,9 +208,17 @@ const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m
 const reply = (id, result) => send({ id, result });
 const error = (id, code, message) => send({ id, error: { code, message } });
 
+// Tool calls in progress by request id, for the client to take back.
+const running = new Map();
+
 async function handle(msg) {
   const { id, method, params = {} } = msg;
   const isRequest = id !== undefined && id !== null;
+  if (!isRequest) {
+    // Notifications get no answer, known or not.
+    if (method === 'notifications/cancelled') running.get(params.requestId)?.abort('cancelled');
+    return;
+  }
   switch (method) {
     case 'initialize': {
       const asked = params.protocolVersion;
@@ -212,17 +231,24 @@ async function handle(msg) {
       });
     }
     case 'ping':
-      return isRequest && reply(id, {});
+      return reply(id, {});
     case 'tools/list':
       return reply(id, { tools: TOOLS });
     case 'tools/call': {
       const tool = TOOLS.find((t) => t.name === params.name);
       if (!tool) return error(id, -32602, `Unknown tool: ${params.name}`);
-      return reply(id, await callTool(tool.name, params.arguments ?? {}));
+      const stop = new AbortController();
+      running.set(id, stop);
+      try {
+        const result = await callTool(tool.name, params.arguments ?? {}, stop.signal);
+        if (stop.signal.reason !== 'cancelled') reply(id, result);
+      } finally {
+        running.delete(id);
+      }
+      return;
     }
     default:
-      // Notifications (no id) need no answer, known or not.
-      if (isRequest) error(id, -32601, `Method not found: ${method}`);
+      error(id, -32601, `Method not found: ${method}`);
   }
 }
 
@@ -238,3 +264,5 @@ rl.on('line', (line) => {
   if (Array.isArray(msg) || typeof msg !== 'object' || msg === null) return send({ id: null, error: { code: -32600, message: 'Invalid Request' } });
   handle(msg).catch((e) => msg.id != null && error(msg.id, -32603, String(e?.message ?? e)));
 });
+// The client is gone: what it asked Keyra to type must not stay armed.
+rl.on('close', () => running.forEach((stop) => stop.abort('closed')));

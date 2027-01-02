@@ -73,6 +73,11 @@ second call is refused at once ("Another keyra_type_login request is still
 waiting…"), because Keyra reports only a token's latest request and the two
 results would otherwise be mixed up.
 
+When the client cancels the call (`notifications/cancelled`) or closes the
+connection, the waiting request is withdrawn from Keyra, so a later press types
+nothing. A missed answer while it waits is asked again; if Keyra stays out of
+reach, the tool reports an error saying the result is not known, never `expired`.
+
 `KEYRA_POLL_MS` (default 2000) sets how often `keyra_type_login` checks for
 the press.
 

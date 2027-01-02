@@ -3,6 +3,7 @@
 // Creates an agent token with a (simulated) press, then drives the MCP server over stdio.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { createServer, request as forward } from 'node:http';
 import { createInterface } from 'node:readline';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -74,9 +75,9 @@ function mcp(token, url = BASE) {
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
     return new Promise((resolve) => waiting.set(id, resolve));
   };
-  const notify = (method) => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method }) + '\n');
+  const notify = (method, params) => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method, params }) + '\n');
   const tool = async (name, args) => (await request('tools/call', { name, arguments: args })).result;
-  return { child, request, notify, tool, transcript };
+  return { child, request, notify, tool, transcript, lastId: () => next - 1 };
 }
 
 before(async () => {
@@ -274,6 +275,52 @@ test('a request replaced by a newer one is followed by its own requestId', async
     assert.equal((await agent(other.token, 'GET', '/status?requestId=nope')).status, 400); // (the other token: this one is near its rate limit)
   } finally {
     s.child.kill();
+  }
+});
+
+// A request nobody waits for must not stay armed: the next press would type it wherever the cursor is.
+test('a cancelled call and a closed client withdraw the request', async () => {
+  const github = (await api('GET', '/api/entries')).body.entries.find((e) => e.title === 'GitHub');
+  const s = mcp((await createToken('Cancel test', [github.id])).token);
+  const pending = async () => (await api('GET', '/api/state')).body.pending;
+  try {
+    s.tool('keyra_type_login', { id: github.id, what: 'password' });
+    const cancelled = s.lastId();
+    await waitFor(async () => (await pending())?.by === 'Cancel test');
+    s.notify('notifications/cancelled', { requestId: cancelled, reason: 'the user stopped it' });
+    await waitFor(async () => (await pending()) === null);
+    // The slot is free at once, and the cancelled call gets no answer.
+    s.tool('keyra_type_login', { id: github.id, what: 'password' });
+    await waitFor(async () => (await pending())?.by === 'Cancel test');
+    assert.ok(!s.transcript.some((line) => JSON.parse(line).id === cancelled));
+    const exit = once(s.child, 'exit');
+    s.child.stdin.end();
+    await waitFor(async () => (await pending()) === null);
+    await exit;
+  } finally {
+    s.child.kill();
+  }
+});
+
+test('a missed answer while waiting for the press is not taken for the result', async () => {
+  const github = (await api('GET', '/api/entries')).body.entries.find((e) => e.title === 'GitHub');
+  const tok = await createToken('Flaky test', [github.id]);
+  let drops = 1;
+  const flaky = createServer((req, res) => {
+    if (req.url.includes('/status') && drops-- > 0) return req.socket.destroy();
+    req.pipe(forward(BASE + req.url, { method: req.method, headers: req.headers }, (r) => r.pipe(res.writeHead(r.statusCode, r.headers))));
+  });
+  await once(flaky.listen(0, 'localhost'), 'listening');
+  const s = mcp(tok.token, `http://localhost:${flaky.address().port}`);
+  try {
+    const typing = s.tool('keyra_type_login', { id: github.id, what: 'password' });
+    await waitFor(() => drops < 0);
+    await press();
+    assert.equal((await typing).content[0].text, 'typed');
+  } finally {
+    s.child.kill();
+    flaky.close();
+    flaky.closeAllConnections();
   }
 });
 
