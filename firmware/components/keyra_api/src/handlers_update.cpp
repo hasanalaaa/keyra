@@ -285,7 +285,7 @@ const char* latestRelease(Release& out) {
 
 bool online() { return !net::homeIp().empty(); }
 
-void downloadTask(void*) {
+const char* fetchLatest() {
   Release rel;
   const char* err = latestRelease(rel);
   if (!err) {
@@ -325,7 +325,12 @@ void downloadTask(void*) {
       esp_http_client_cleanup(c);
     }
   }
-  if (err) setFailed(err);
+  return err;
+}
+
+void downloadTask(void*) {
+  // In a function of its own: vTaskDelete() never returns, so nothing here would be freed.
+  if (const char* err = fetchLatest()) setFailed(err);
   g_busy = false;
   vTaskDelete(nullptr);
 }

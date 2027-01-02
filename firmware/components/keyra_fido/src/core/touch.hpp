@@ -5,6 +5,8 @@
 // While a request waits (for an unlock or a press) the LED shows the FIDO
 // pattern and the button belongs to it: a short press approves (only when the
 // vault is unlocked, i.e. while waiting for presence), a long press refuses.
+// (While locked, keyra_api keeps the short press that lets a new browser in:
+// actions::Machine::comesBeforeFido.)
 // A long press must always be able to lock Keyra: a second one soon after a
 // refusal, or one made before the request, also does what it does without FIDO.
 //
@@ -38,7 +40,7 @@ class TouchGate {
 
   // Button routing (actions task).
   bool awaiting();
-  // `pressedAt`: when the button reported the press (same clock as nowMs).
+  // `pressedAt`: when the press was made (same clock as nowMs).
   // False: the press is (also) for the rest of Keyra, i.e. a long press that locks.
   bool press(bool shortPress, int64_t pressedAt, int64_t nowMs);
 

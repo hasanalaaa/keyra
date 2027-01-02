@@ -7,7 +7,6 @@
 #include <ctime>
 #include <mutex>
 #include <optional>
-#include <set>
 #include <vector>
 
 #include "esp_app_desc.h"
@@ -260,8 +259,6 @@ std::string bondName(const ble::Status& st, const BtAddr& a) {
   return {};
 }
 
-std::string dedupeKey(const vault::Entry& e) { return e.title + '\x1f' + e.username + '\x1f' + e.url; }
-
 cJSON* settingsJson(const settings::Settings& s) {
   cJSON* o = cJSON_CreateObject();
   cJSON_AddStringToObject(o, "deviceName", s.deviceName.c_str());
@@ -379,6 +376,9 @@ esp_err_t getState(Ctx& c) {
   cJSON_AddStringToObject(dev, "name", c.session || c.via == net::Via::Ap ? s.deviceName.c_str() : "Keyra");
   cJSON_AddStringToObject(dev, "version", esp_app_get_description()->version);
   cJSON_AddStringToObject(dev, "model", "ESP32-S3");
+  if (c.session) {
+    if (const auto celsius = io::chipCelsius()) cJSON_AddNumberToObject(dev, "tempC", *celsius);
+  }
   cJSON_AddStringToObject(dev, "board", CONFIG_KEYRA_BOARD_ID);  // firmware/boards/boards.json id
   cJSON_AddStringToObject(dev, "mac", c.session || c.via == net::Via::Ap ? macString().c_str() : "");
   // The supply dipped below what the chip needs and it restarted: usually a phone's USB port
@@ -447,6 +447,7 @@ esp_err_t getState(Ctx& c) {
     cJSON_AddNullToObject(pr, "op");
   }
   cJSON_AddNumberToObject(pr, "expiresIn", presence ? static_cast<double>(presence->expiresInMs) : 0);
+  if (presence && c.session) typereq::addBy(pr, presence->owner);
   if (const auto res = machine().opResult(); res && (c.session || actions::publicOp(res->op))) {
     cJSON* rj = cJSON_AddObjectToObject(pr, "result");
     cJSON_AddStringToObject(rj, "op", actions::opName(res->op));
@@ -506,12 +507,18 @@ struct Unlocked {
   std::optional<NvsErased> nvsReset;
 };
 
+// Wrong guesses whose count a right secret ended without an unlock to report
+// them: from a browser not approved yet, or to change the passphrase. The next
+// unlock tells the owner. Slow worker only.
+uint32_t g_unseenFailures = 0;
+
 // Records the unlock (an NVS reset not logged yet, and any wrong guesses
 // before it) in the activity log, and makes sure the FIDO counter has its
 // reservation in the vault (a Keyra updated from a version without one).
 Unlocked onUnlocked(uint8_t how) {
   Unlocked u;
-  u.failed = vault::failedBeforeUnlock();
+  u.failed = vault::failedBeforeUnlock() + g_unseenFailures;
+  g_unseenFailures = 0;
   u.nvsReset = nvsreset::takeAtUnlock();
   if (u.nvsReset) {
     // The failures the vault assumed for the lost count were never tried.
@@ -551,8 +558,8 @@ esp_err_t postUnlock(Ctx& c) {
   if (!requireString(c, "passphrase", pass.s, err)) return err;
   if (pass.s.size() > kMaxPassphraseBytes) return badRequest(c.r, "passphrase too long");
   uint32_t retryMs = 0;
-  const bool wasUnlocked = vault::unlocked();
-  const Status st = vault::unlock(pass.s, &retryMs);
+  const uint32_t before = vault::unlockGeneration();
+  const Status st = vault::unlock(pass.s, &retryMs, trust::known(c.r));
   if (st == Status::WrongPassphrase) return sendRetry(c.r, http::k401, "wrong", "Wrong passphrase", retryMs);
   if (st == Status::RateLimited) {
     char retryAfter[12];
@@ -570,7 +577,9 @@ esp_err_t postUnlock(Ctx& c) {
   std::string ktToken;
   const uint32_t trustId = trust::recognise(c.r, ktToken);
   if (trust::needsApproval(c.via == net::Via::Home, trustId != 0)) {
-    if (!wasUnlocked) vault::lock();
+    g_unseenFailures += vault::failedBeforeUnlock();
+    // Only this request opened it (asking whether it was open before would miss a lock in between).
+    if (vault::unlockGeneration() != before) vault::lock();
     return trust::requestApproval(c.r);
   }
 
@@ -593,9 +602,10 @@ esp_err_t postUnlockRecovery(Ctx& c) {
   Status st = Status::Ok;
   const bool approval = trust::needsApproval(c.via == net::Via::Home, trustId != 0);
   // Prove the key first, so the button is only asked for when it was right.
-  st = approval ? vault::checkRecovery(key, &retryMs) : vault::recover(key, next.s, &retryMs);
+  st = approval ? vault::checkRecovery(key, &retryMs) : vault::recover(key, next.s, &retryMs, trustId != 0);
   if (st == Status::Ok) withdrawStrangersReset();
   if (st == Status::Ok && approval) {
+    g_unseenFailures += vault::failedBeforeUnlock();
     for (volatile uint8_t& b : key) b = 0;
     return trust::requestApproval(c.r);
   }
@@ -730,7 +740,14 @@ esp_err_t listEntries(Ctx& c) {
   });
   if (st != Status::Ok) return sendVaultError(c.r, st);
   if (!printed) return http::sendError(c.r, http::k500, "no_memory", "Out of memory");
-  body += "]}";
+  body += ']';
+  // SPEC §6.1: accounts that are missing above because their stored data is damaged.
+  if (const vault::Damage d = vault::damage(); d.files != 0) {
+    body += ",\"damaged\":{\"files\":" + std::to_string(d.files);
+    if (d.counted) body += ",\"accounts\":" + std::to_string(d.accounts);
+    body += '}';
+  }
+  body += '}';
   return http::sendJsonText(c.r, http::k200, body);
 }
 
@@ -785,7 +802,8 @@ esp_err_t createEntry(Ctx& c) {
 esp_err_t updateEntry(Ctx& c) {
   using protect::Purpose;
   vault::Entry e;
-  Status st = vault::get(c.match.id, e);
+  Status st = vault::checkChange(c.match.id, false);
+  if (st == Status::Ok) st = vault::get(c.match.id, e);
   if (st != Status::Ok) return sendVaultError(c.r, st);
   std::string err;
   if (!readEntry(c.body.get(), e, false, err)) {
@@ -827,13 +845,8 @@ bool commitDeleteEntry(uint32_t id) {
 
 // 202: the account is removed only when Keyra's button is pressed (SPEC §5).
 esp_err_t deleteEntry(Ctx& c) {
-  {
-    vault::Entry e;
-    const Status st = vault::get(c.match.id, e);
-    vault::wipe(e);
-    if (st != Status::Ok) return sendVaultError(c.r, st);
-  }
   const uint32_t id = c.match.id;
+  if (const Status st = vault::checkChange(id, true); st != Status::Ok) return sendVaultError(c.r, st);
   return sendAwaitingButton(c.r, machine().awaitPresence(actions::Op::DeleteEntry, [id] { return commitDeleteEntry(id); },
                                                          c.token),
                             actions::opName(actions::Op::DeleteEntry));
@@ -845,36 +858,34 @@ esp_err_t importEntries(Ctx& c) {
   if (static_cast<size_t>(cJSON_GetArraySize(items)) > kMaxImportBatch)
     return badRequest(c.r, "at most 50 entries per request");
 
-  std::set<std::string> seen;
-  const Status listed = vault::forEach([&seen](const vault::Entry& e) {
-    seen.insert(dedupeKey(e));
-    return true;
-  });
-  if (listed != Status::Ok) return sendVaultError(c.r, listed);
   size_t added = 0, skipped = 0;
-  const int64_t now = unixSecondsOrZero();
+  std::vector<vault::Entry> rows;
+  rows.reserve(static_cast<size_t>(cJSON_GetArraySize(items)));  // no regrowth: it would leave secrets behind
   const cJSON* item = nullptr;
   cJSON_ArrayForEach(item, items) {
-    vault::Entry e;
     std::string err;
-    if (!cJSON_IsObject(item) || !readEntry(item, e, true, err) || !seen.insert(dedupeKey(e)).second) {
-      vault::wipe(e);
-      ++skipped;
-      continue;
-    }
-    e.id = 0;
+    rows.emplace_back();
+    if (cJSON_IsObject(item) && readEntry(item, rows.back(), true, err)) continue;
+    vault::wipe(rows.back());
+    rows.pop_back();
+    ++skipped;
+  }
+  std::vector<bool> known;
+  Status st = vault::findKnown(rows, known);
+  const int64_t now = unixSecondsOrZero();
+  for (size_t i = 0; i < rows.size() && st == Status::Ok; ++i) {
+    vault::Entry& e = rows[i];
     if (e.created == 0) e.created = now;
     if (e.updated == 0) e.updated = now;
-    const Status st = vault::put(e);
-    vault::wipe(e);
-    if (st == Status::Ok) {
-      ++added;
-    } else if (st == Status::Invalid) {
-      ++skipped;
-    } else {
-      ESP_LOGW(TAG, "import stopped after %u: %s", unsigned(added), vault::statusName(st));
-      return sendVaultError(c.r, st);
-    }
+    const Status put = known[i] ? Status::Invalid : vault::put(e);
+    if (put == Status::Ok) ++added;
+    else if (put == Status::Invalid) ++skipped;
+    else st = put;
+  }
+  for (vault::Entry& e : rows) vault::wipe(e);
+  if (st != Status::Ok) {
+    ESP_LOGW(TAG, "import stopped after %u: %s", unsigned(added), vault::statusName(st));
+    return sendVaultError(c.r, st);
   }
   json::Ptr o(cJSON_CreateObject());
   cJSON_AddNumberToObject(o.get(), "added", static_cast<double>(added));
@@ -1103,11 +1114,12 @@ esp_err_t postPassphrase(Ctx& c) {
   if (current.s.size() > kMaxPassphraseBytes) return badRequest(c.r, "passphrase too long");
   if (!validate::passphrase(next.s)) return badRequest(c.r, "next must be 10-128 characters");
   uint32_t retryMs = 0;
-  const Status st = vault::changePassphrase(current.s, next.s, &retryMs);
+  const Status st = vault::changePassphrase(current.s, next.s, &retryMs, trust::known(c.r));
   // Same answers as unlock, so the app can show the wait.
   if (st == Status::WrongPassphrase) return sendRetry(c.r, http::k401, "wrong", "Wrong passphrase", retryMs);
   if (st == Status::RateLimited) return sendRetry(c.r, http::k429, "rate_limited", "Too many attempts", retryMs);
   if (st != Status::Ok) return sendVaultError(c.r, st);
+  g_unseenFailures += vault::failedBeforeUnlock();
   activity::log(activity::Kind::Passphrase);
   return http::sendEmpty(c.r, http::k204);
 }
@@ -1119,35 +1131,48 @@ esp_err_t postBackup(Ctx& c) {
   const long chars = validate::utf8Length(pass.s);
   if (chars < 12 || pass.s.size() > kMaxPassphraseBytes)
     return badRequest(c.r, "backup passphrase must be at least 12 characters");
+  // "partial": the owner knows that what is damaged will be missing (SPEC §6.1).
+  bool partial = false;
+  if (json::getBool(c.body.get(), "partial", partial) == Field::BadType)
+    return badRequest(c.r, "\"partial\" must be a boolean");
   if (!vault::unlocked()) return sendVaultError(c.r, Status::Locked);
-  // The whole vault leaves the device: a press first (SPEC §12.3); the client retries.
-  if (!protect::mayBackup(c.token))
-    return protect::requestPress(c.r, actions::Op::Backup, c.token, {protect::Purpose::Backup, 0, 0, {}});
   // The setting, not the request, decides (docs/research/PASSKEY-BACKUP.md).
   const bool passkeys = settings::get().passkeysInBackup;
+  auto refuse = [&c](Status s) {
+    return s == Status::Full ? http::sendError(c.r, http::k507, "full", "Too much for a backup that could be restored")
+                             : sendVaultError(c.r, s);
+  };
+  // The whole vault leaves the device: a press first (SPEC §12.3); the client retries.
+  if (!protect::mayBackup(c.token)) {
+    if (const Status s = vault::checkExport(passkeys, partial); s != Status::Ok) return refuse(s);
+    return protect::requestPress(c.r, actions::Op::Backup, c.token, {protect::Purpose::Backup, 0, 0, {}});
+  }
   uint32_t counter = 0;
   if (passkeys && !fido::signatureCounter(counter))
     return http::sendError(c.r, http::k500, "storage", "Could not read the passkey signature counter");
-  char disposition[96];
+  char disposition[104];
   const time_t now = static_cast<time_t>(unixMs() / 1000);
   tm utc{};
   gmtime_r(&now, &utc);
-  snprintf(disposition, sizeof disposition, "attachment; filename=\"keyra-backup-%04d%02d%02d.json\"",
-           utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday);
-  httpd_resp_set_status(c.r, http::k200);
-  httpd_resp_set_type(c.r, "application/json");
-  httpd_resp_set_hdr(c.r, "Content-Disposition", disposition);
-  httpd_resp_set_hdr(c.r, "Cache-Control", "no-store");
-  http::securityHeaders(c.r);
+  snprintf(disposition, sizeof disposition, "attachment; filename=\"keyra-backup-%s%04d%02d%02d.json\"",
+           partial ? "partial-" : "", utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday);
   bool sent = false;
   const Status st = vault::exportBackupStream(pass.s, [&](const char* data, size_t n) {
+    if (!sent) {  // a refusal is an ordinary answer, not a download
+      httpd_resp_set_status(c.r, http::k200);
+      httpd_resp_set_type(c.r, "application/json");
+      httpd_resp_set_hdr(c.r, "Content-Disposition", disposition);
+      httpd_resp_set_hdr(c.r, "Cache-Control", "no-store");
+      http::securityHeaders(c.r);
+    }
     sent = true;
     return httpd_resp_send_chunk(c.r, data, static_cast<ssize_t>(n)) == ESP_OK;
-  }, passkeys, counter);
-  if (st != Status::Ok) return sent ? ESP_FAIL : sendVaultError(c.r, st);
+  }, passkeys, counter, partial);
+  if (st != Status::Ok) return sent ? ESP_FAIL : refuse(st);
   if (httpd_resp_send_chunk(c.r, nullptr, 0) != ESP_OK) return ESP_FAIL;
   activity::log(activity::Kind::Backup);
-  if (const int64_t now = unixSecondsOrZero(); now != 0) {
+  // A partial one does not silence the reminder to make a backup.
+  if (const int64_t now = unixSecondsOrZero(); now != 0 && !partial) {
     if (settings::update([now](settings::Settings& s) { s.lastBackupAt = now; }) != ESP_OK)
       ESP_LOGW(TAG, "could not record the backup time");
   }
@@ -1313,6 +1338,10 @@ esp_err_t postRestore(Ctx& c) {
   const bool replace = mode == "replace";
   if (const Status st = vault::checkPreparedBackup(job->backup, replace); st != Status::Ok)
     return sendVaultError(c.r, st);
+  // A slow upload can outlive its session (a lock, a removed browser): an item
+  // armed for it then would wait for the next owner's press.
+  if (!sessions().stillValid(c.token, c.generation, vault::unlockGeneration(), vault::unlocked()))
+    return sendVaultError(c.r, Status::Locked);
   return sendAwaitingButton(
       c.r,
       machine().awaitPresence(actions::Op::Restore, [job, replace] { return commitRestore(*job, replace); }, c.token),
@@ -1607,6 +1636,12 @@ bool entryRequest(httpd_req_t* r, const cJSON* body, uint32_t id, actions::What 
   return true;
 }
 
+void addBy(cJSON* o, const std::string& owner) {
+  std::string by = agent::ownerName(owner);
+  if (by.empty()) by = tagapi::ownerName(owner);
+  if (!by.empty()) cJSON_AddStringToObject(o, "by", by.c_str());
+}
+
 void addPending(cJSON* po, const actions::Pending& p) {
   cJSON_AddStringToObject(po, "kind", "type");
   cJSON_AddNumberToObject(po, "id", p.req.id);
@@ -1616,9 +1651,7 @@ void addPending(cJSON* po, const actions::Pending& p) {
   cJSON_AddNumberToObject(po, "expiresIn", static_cast<double>(p.expiresInMs));
   addTarget(po, "target", p.req.target);
   kbdapi::addPending(po, p.req);
-  std::string by = agent::ownerName(p.owner);
-  if (by.empty()) by = tagapi::ownerName(p.owner);
-  if (!by.empty()) cJSON_AddStringToObject(po, "by", by.c_str());
+  addBy(po, p.owner);
   if (!p.req.host.empty()) cJSON_AddStringToObject(po, "host", p.req.host.c_str());
 }
 
@@ -1676,7 +1709,7 @@ esp_err_t handleApi(httpd_req_t* r, Method method, std::string_view path) {
 
   if (method != Method::Get) {
     const bool hasOrigin = httpd_req_get_hdr_value_len(r, "Origin") > 0;
-    if (!isAllowedOriginFor(c.match.route, http::header(r, "Origin", 128), hasOrigin, net::homeIp()))
+    if (!isAllowedOriginFor(c.match.route, http::header(r, "Origin", 128), hasOrigin, net::homeIp(), net::apIp()))
       return http::sendError(r, http::k403, "csrf", "Cross-origin request refused");
   }
 

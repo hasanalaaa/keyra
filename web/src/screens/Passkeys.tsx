@@ -76,7 +76,8 @@ export function PasskeysSheet({ onClose }: { onClose: () => void }) {
                     <span class="row-label">
                       <bdi dir="ltr">{p.rpId || '—'}</bdi>
                       <span class="caption">
-                        <bdi dir="auto">{p.userName || p.displayName}</bdi>
+                        {/* No site: a record Keyra could not read (SPEC §11). */}
+                        {p.rpId ? <bdi dir="auto">{p.userName || p.displayName}</bdi> : t('passkeyUnreadable')}
                         {p.created ? ` · ${t('passkeysCreated', { date: shortDate(p.created, app.lang) })}` : ''}
                       </span>
                     </span>
@@ -110,7 +111,7 @@ export function PasskeysSheet({ onClose }: { onClose: () => void }) {
       {confirm && (
         <Alert
           title={t('passkeyDeleteTitle')}
-          body={t('passkeyDeleteBody', { site: confirm.rpId })}
+          body={confirm.rpId ? t('passkeyDeleteBody', { site: confirm.rpId }) : t('passkeyUnreadableDelete')}
           actions={[{ label: t('passkeyDelete'), variant: 'danger-confirm', run: () => remove(confirm) }]}
           onCancel={() => setConfirm(null)}
         />

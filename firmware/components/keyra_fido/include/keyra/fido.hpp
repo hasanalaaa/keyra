@@ -13,7 +13,7 @@ bool start();
 
 // Button routing (keyra_api owns the button): while a FIDO request waits the
 // LED shows the FIDO pattern and presses go here (short = approve, long = refuse).
-// `pressedAt`: when keyra_io recognised the press (esp_timer ms); a press made
+// `pressedAt`: when the press was made (keyra::io::nextButton); a press made
 // before the waiting request began answers nothing.
 bool awaitingTouch();
 // False: a long press that must also reach the rest of Keyra (it locks).

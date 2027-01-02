@@ -10,7 +10,7 @@ import { lazy } from '../components/Lazy';
 import { ApiError, api, isAwaiting } from '../lib/api';
 import { usePresence } from '../lib/actions';
 import { errorText, isLockedError } from '../lib/errors';
-import { accountCount, clock, passkeyCount, t } from '../lib/i18n';
+import { accountCount, clock, minuteCount, passkeyCount, t } from '../lib/i18n';
 import { back, go } from '../lib/router';
 import { lockNow, toast, useApp } from '../lib/store';
 import type { ActivityEvent, Health, RecoveryInfo } from '../lib/types';
@@ -153,7 +153,7 @@ export function Security({ sub }: { sub: string | null }) {
       {s && (
         <>
           <Section title={t('groupLocking')} footer={t('lockFoot')}>
-            <NavRow icon="timer" label={t('autoLock')} value={t('autoLockAfter', { n: s.autoLockMin })} onClick={() => go('/security/autolock')} />
+            <NavRow icon="timer" label={t('autoLock')} value={t('autoLockAfter', { c: minuteCount(s.autoLockMin) })} onClick={() => go('/security/autolock')} />
             <NavRow icon="lock" label={t('changePassphrase')} onClick={() => go('/security/passphrase')} />
             <SwitchRow icon="usb" label={t('lockOnUsb')} checked={s.lockOnUsb} onChange={(v) => void save({ lockOnUsb: v })} />
             <SwitchRow icon="bluetooth" label={t('lockOnBle')} checked={s.lockOnBle} onChange={(v) => void save({ lockOnBle: v })} />
@@ -257,7 +257,7 @@ function AutoLockSheet({ value, onPick, onClose }: { value: number; onPick: (n: 
       <div class="card" role="radiogroup" aria-label={t('autoLock')}>
         {AUTOLOCK.map((n) => (
           <button key={n} type="button" role="radio" aria-checked={n === value} class="row nav-row" onClick={() => onPick(n)}>
-            <span class="row-label">{t('minutes', { n })}</span>
+            <span class="row-label">{minuteCount(n)}</span>
             {n === value && <Icon name="check" size={20} class="strong-ink" />}
           </button>
         ))}

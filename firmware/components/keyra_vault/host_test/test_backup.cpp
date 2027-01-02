@@ -421,6 +421,32 @@ TEST(uncommitted_staging_is_discarded) {
   CHECK((*r)->unlock(kPass, nullptr) == Status::Ok && byId(*r->v).size() == 1);
 }
 
+// A flash that takes no more writes still opens, with a write and a restore it
+// never finished lying around: the owner can read everything and make a backup.
+TEST(leftovers_on_a_flash_that_takes_no_writes_do_not_lock_the_owner_out) {
+  auto r = Rig::ready();
+  Entry e = sample("kept");
+  CHECK((*r)->put(e) == Status::Ok);
+  auto& files = r->storage.files;
+  files["meta.bin.tmp"] = files["e/0000002a.bin.tmp"] = {1, 2, 3};
+  files[bucketLayout() ? bucket::stagedPath(0x2a) : "e/0000002a.new"] = {1, 2, 3};
+  files["f/0000002a.new"] = files["fido.new"] = {1, 2, 3};
+  r->storage.readOnly = true;
+  r->reboot();
+  CHECK((*r)->init() == Status::Ok && (*r)->unlock(kPass, nullptr) == Status::Ok);
+  CHECK(byId(*r->v).size() == 1 && same(byId(*r->v)[0], e));
+  std::string backup;
+  CHECK((*r)->exportBackup(kBackupPass, backup, true, 1) == Status::Ok);
+  // A replace would commit what lies there: it does not start.
+  CHECK((*r)->importBackup(kBackupPass, backup, true, nullptr, nullptr) == Status::StorageError);
+  CHECK(files.count("restore.commit") == 0 && (*r)->unlocked() && byId(*r->v).size() == 1);
+
+  r->storage.readOnly = false;
+  r->reboot();
+  CHECK((*r)->init() == Status::Ok && !restoreLeftovers(r->storage));
+  for (const auto& f : files) CHECK(f.first.find(".tmp") == std::string::npos);
+}
+
 // Merge: a backup older than the vault's copy never overwrites it.
 TEST(merge_keeps_newer_local_entry) {
   auto r = Rig::ready();
@@ -511,17 +537,90 @@ TEST(check_backup_writes_nothing) {
   CHECK((*r)->checkBackup(kBackupPass, backup, true) == Status::Locked);
 }
 
-TEST(duplicates_inside_one_import_merge) {
+// Two accounts that share title, username and url are two accounts: a merge
+// keeps both, and the same backup again adds nothing. (Up to 0.4.7 only the newest
+// of them was kept, and the others were lost without a word.)
+TEST(merge_keeps_every_account_of_a_backup_even_when_they_look_alike) {
   auto r = Rig::ready();
   size_t a = 0, u = 0;
-  std::string plain =
+  const std::string plain =
       "[{\"title\":\"t\",\"username\":\"u\",\"password\":\"1\",\"updated\":1},"
       "{\"title\":\"t\",\"username\":\"u\",\"password\":\"2\",\"updated\":2},"
       "{\"title\":\"t\",\"username\":\"u\",\"password\":\"3\",\"updated\":2}]";
   CHECK((*r)->importBackup(kBackupPass, seal(r->crypto, plain), false, &a, &u) == Status::Ok);
-  CHECK(a == 1 && u == 1);  // the newest copy wins; a tie keeps the one already there
-  std::vector<Entry> all;
-  CHECK((*r)->list(all) == Status::Ok && all.size() == 1 && all[0].password == "2");
+  CHECK(a == 3 && u == 0);
+  auto passwords = [](Vault& v) {
+    std::vector<Entry> all;
+    CHECK(v.list(all) == Status::Ok);
+    std::vector<std::string> out;
+    for (const Entry& e : all) out.push_back(e.password);
+    std::sort(out.begin(), out.end());
+    return out;
+  };
+  const std::vector<std::string> three{"1", "2", "3"};
+  CHECK(passwords(*r->v) == three);
+  // Again: no ids to go by, yet each finds its own and nothing is written.
+  const auto files = r->storage.files;
+  CHECK((*r)->importBackup(kBackupPass, seal(r->crypto, plain), false, &a, &u) == Status::Ok);
+  CHECK(a == 0 && u == 0 && r->storage.files == files);
+
+  // An older copy of one of them here claims that one only.
+  auto one = Rig::ready();
+  Entry e;
+  e.title = "t", e.username = "u", e.password = "2", e.updated = 1;
+  CHECK((*one)->put(e) == Status::Ok);
+  CHECK((*one)->importBackup(kBackupPass, seal(one->crypto, plain), false, &a, &u) == Status::Ok);
+  CHECK(a == 2 && u == 1 && passwords(*one->v) == three);
+  Entry got;
+  CHECK((*one)->get(e.id, got) == Status::Ok && got.password == "2" && got.updated == 2 && got.history.empty());
+}
+
+// The pairs that matter: ids first, then what an account keeps when it is edited.
+TEST(merge_pairs_accounts_that_look_alike_with_their_own_copies) {
+  auto src = Rig::ready();
+  Entry first = sample("mail"), second = sample("mail");
+  first.password = "one", first.notes = "first", first.created = 100, first.updated = 100;
+  second.password = "two", second.notes = "second", second.created = 200, second.updated = 200;
+  CHECK((*src)->put(first) == Status::Ok && (*src)->put(second) == Status::Ok);
+  std::string backup;
+  CHECK((*src)->exportBackup(kBackupPass, backup) == Status::Ok);
+  size_t a = 9, u = 9;
+  Entry got;
+
+  // The same Keyra, one of the two deleted since: it comes back, and the other is not touched.
+  for (const Entry* gone : {&first, &second}) {
+    const Entry* kept = gone == &first ? &second : &first;
+    CHECK((*src)->remove(gone->id) == Status::Ok);
+    CHECK((*src)->importBackup(kBackupPass, backup, false, &a, &u) == Status::Ok && a == 1 && u == 0);
+    CHECK((*src)->get(kept->id, got) == Status::Ok && same(got, *kept));
+    CHECK((*src)->get(gone->id, got) == Status::Ok && same(got, *gone));
+  }
+
+  // Another Keyra, other ids, both changed: the newer copy wins account by account,
+  // whichever comes first in the backup, and nothing of the other account is mixed in.
+  for (const bool swapped : {false, true}) {
+    auto dst = Rig::ready();
+    Entry x = first, y = second;
+    x.id = y.id = 0;
+    x.password = "one, edited here", x.updated = 300;  // newer than the backup's
+    y.password = "two, before", y.updated = 150;       // older
+    CHECK((*dst)->put(swapped ? y : x) == Status::Ok && (*dst)->put(swapped ? x : y) == Status::Ok);
+    for (int again = 0; again < 2; ++again) {
+      CHECK((*dst)->importBackup(kBackupPass, backup, false, &a, &u) == Status::Ok);
+      CHECK(a == 0 && u == (again ? 0u : 1u));
+      CHECK((*dst)->get(x.id, got) == Status::Ok && got.password == "one, edited here" && got.notes == "first");
+      CHECK((*dst)->get(y.id, got) == Status::Ok && got.password == "two" && got.notes == "second");
+      CHECK(got.history.size() == 1 && got.history[0].password == "two, before");
+    }
+  }
+
+  // Written here by hand (nothing in common but the name): still the same account, not a copy of it.
+  auto byHand = Rig::ready();
+  Entry own = sample("mail");
+  own.password = "typed here", own.created = own.updated = 900;
+  CHECK((*byHand)->put(own) == Status::Ok);
+  CHECK((*byHand)->importBackup(kBackupPass, backup, false, &a, &u) == Status::Ok && a == 1 && u == 0);
+  CHECK((*byHand)->get(own.id, got) == Status::Ok && got.password == "typed here");
 }
 
 // SPEC §9.3: history lives inside the encrypted entry, so it travels with backups.

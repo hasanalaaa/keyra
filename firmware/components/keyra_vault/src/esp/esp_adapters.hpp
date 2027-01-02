@@ -43,11 +43,19 @@ class LittleFsStorage : public Storage {
 inline constexpr char kTailLabel[] = "vaulttail";
 const esp_partition_t* registerTail();
 
-// Unlock-failure counter in NVS namespace "keyra_v".
+// An unlock-failure counter (one key) and the marks "moved" and "damaged" in NVS namespace "keyra_v".
 class NvsCounter : public Counter {
  public:
+  explicit NvsCounter(const char* key) : key_(key) {}
   bool load(uint32_t& value) override;
   bool store(uint32_t value) override;
+  bool loadMoved(bool& moved) override;
+  bool storeMoved() override;
+  bool loadDamaged(bool& damaged) override;
+  bool storeDamaged(bool damaged) override;
+
+ private:
+  const char* key_;
 };
 
 // PSA Crypto API (TF-PSA-Crypto in ESP-IDF 6, hardware SHA/AES underneath).

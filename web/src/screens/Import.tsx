@@ -1,5 +1,5 @@
 // CSV import (DESIGN §5.7): source → instructions → preview → batches (≤ 50 entries, ≤ 48 KiB) → result.
-import { batches } from '../lib/batch';
+import { batches, MAX_BATCH, MAX_BATCH_BYTES } from '../lib/batch';
 import { fitEntry } from '../lib/limits';
 import { normalizeTotp } from '../lib/totp';
 import { useRef, useState } from 'preact/hooks';
@@ -8,7 +8,7 @@ import { QR_ERRORS, QrPhoto } from '../components/QrPhoto';
 import { Button, Notice, Segmented } from '../components/ui';
 import { Sheet, type SheetCtl } from '../components/Sheet';
 import { api } from '../lib/api';
-import { dupKey, parseExport, type ImportEntry, type Source } from '../lib/csv';
+import { countKnown, decodeText, dupKey, parseExport, type ImportEntry, type Source } from '../lib/csv';
 import { errorText, isLockedError } from '../lib/errors';
 import { accountCount, t, type Key } from '../lib/i18n';
 import { accountKey, parseQrText, titleOf, toOtpauth, type OtpAccount, type OtpError } from '../lib/qrImport';
@@ -39,13 +39,20 @@ interface QrItem {
   target?: EntrySummary;
 }
 
-/** An existing account with the same name (and the same user name, when the QR has one) can take the code. */
-function planQr(accounts: OtpAccount[], entries: EntrySummary[], mode: Mode): QrItem[] {
+/**
+ * An existing account with the same name (and the same user name, when the QR has one) can take the code.
+ * Never a guess between several, and never two codes for one account: the second would replace the first.
+ */
+export function planQr(accounts: OtpAccount[], entries: EntrySummary[], mode: Mode): QrItem[] {
   const lc = (x: string) => x.trim().toLowerCase();
+  const taken = new Set<number>();
   return accounts.map((a) => {
     if (mode === 'new') return { a, kind: 'new' };
     const hits = entries.filter((e) => lc(e.title) === lc(titleOf(a)) && (!a.account || lc(e.username) === lc(a.account)));
-    const target = hits.find((e) => !e.hasTotp) ?? hits[0];
+    if (!a.account && hits.length > 1) return { a, kind: 'new' };
+    const free = hits.filter((e) => !taken.has(e.id));
+    const target = free.find((e) => !e.hasTotp) ?? free[0];
+    if (target) taken.add(target.id);
     return target ? { a, kind: target.hasTotp ? 'has' : 'attach', target } : { a, kind: 'new' };
   });
 }
@@ -56,10 +63,10 @@ type Step =
   | { s: 'source' }
   | { s: 'qr'; q: QrState }
   | { s: 'qrPreview'; q: QrState }
-  | { s: 'file'; src: (typeof SOURCES)[number]; bad?: boolean }
+  | { s: 'file'; src: (typeof SOURCES)[number]; bad?: Key }
   | { s: 'preview'; entries: ImportEntry[]; dups: number; noPw: number; tooLong: number; shortened: number; droppedTotp: number }
   | { s: 'progress'; done: number; total: number }
-  | { s: 'result'; added: number; skipped?: number; attached?: number; qr?: boolean };
+  | { s: 'result'; added: number; skipped?: number; attached?: number; qr?: boolean; stopped?: boolean };
 
 export function ImportSheet() {
   const app = useApp();
@@ -69,9 +76,11 @@ export function ImportSheet() {
 
   const onFile = async (src: (typeof SOURCES)[number], f: File | undefined) => {
     if (!f) return;
-    const parsed = parseExport(await f.text());
+    const text = decodeText(await f.arrayBuffer());
     if (fileInput.current) fileInput.current.value = '';
-    if (!parsed || parsed.entries.length === 0) return setStep({ s: 'file', src, bad: true });
+    if (text === null) return setStep({ s: 'file', src, bad: 'notUtf8' });
+    const parsed = parseExport(text);
+    if (!parsed || parsed.entries.length === 0) return setStep({ s: 'file', src, bad: 'badFile' });
     // Fit every row to the device's limits now, so the preview says what will happen.
     const entries: ImportEntry[] = [];
     let tooLong = 0, shortened = 0, droppedTotp = 0;
@@ -85,15 +94,7 @@ export function ImportSheet() {
       if (r.droppedTotp) droppedTotp++;
       entries.push(r.entry);
     }
-    const existing = new Set((app.entries ?? []).map(dupKey));
-    const seen = new Set<string>();
-    let dups = 0;
-    for (const e of entries) {
-      const k = dupKey(e);
-      if (existing.has(k) || seen.has(k)) dups++;
-      seen.add(k);
-    }
-    setStep({ s: 'preview', entries, dups, noPw: entries.filter((e) => !e.password).length, tooLong, shortened, droppedTotp });
+    setStep({ s: 'preview', entries, dups: countKnown(entries, app.entries ?? []), noPw: entries.filter((e) => !e.password).length, tooLong, shortened, droppedTotp });
   };
 
   const onQr = (text: string, prev: QrState | null) => {
@@ -118,6 +119,7 @@ export function ImportSheet() {
     let added = 0;
     let skipped = 0;
     let attached = 0;
+    let stopped = false;
     const total = entries.length + attach.length;
     setStep({ s: 'progress', done: 0, total });
     try {
@@ -126,7 +128,7 @@ export function ImportSheet() {
         setStep({ s: 'progress', done: ++attached, total });
       }
       let sent = 0;
-      for (const part of batches(entries)) {
+      for (const part of batches(entries, MAX_BATCH, MAX_BATCH_BYTES, dupKey)) {
         const r = await api.importBatch(part);
         added += r.added;
         skipped += r.skipped;
@@ -134,10 +136,11 @@ export function ImportSheet() {
         setStep({ s: 'progress', done: attached + sent, total });
       }
     } catch (e) {
+      stopped = true;
       if (!isLockedError(e)) toast(errorText(e), 'error');
     }
     await loadEntries();
-    setStep({ s: 'result', added, skipped, attached, qr });
+    setStep({ s: 'result', added, skipped, attached, qr, stopped });
   };
 
   const busy = step.s === 'progress';
@@ -206,7 +209,7 @@ export function ImportSheet() {
                   <li key={line}>{line.replace(/^\d+\.\s*/, '')}</li>
                 ))}
             </ol>
-            {step.bad && <Notice tone="err">{t('badFile')}</Notice>}
+            {step.bad && <Notice tone="err">{t(step.bad)}</Notice>}
             <label class="btn btn-primary btn-lg btn-full file-btn">
               {t('chooseFile')}
               <input
@@ -261,12 +264,11 @@ export function ImportSheet() {
                 {!!step.attached && <p class="t2">{t('qrAttached', { u: step.attached })}</p>}
               </>
             ) : (
-              <>
-                <p class="t2">{t('imported', { c: accountCount(step.added) })}</p>
-                {!!step.skipped && <p class="callout">{t('importSkipped', { n: step.skipped })}</p>}
-              </>
+              <p class="t2">{t('imported', { c: accountCount(step.added) })}</p>
             )}
-            <Notice tone="warn">{t(step.qr ? 'deleteQr' : 'deleteCsv')}</Notice>
+            {!!step.skipped && <p class="callout">{t('importSkipped', { n: step.skipped })}</p>}
+            {/* Never ask to delete the only copy of what did not get in. */}
+            {step.stopped ? <Notice tone="err">{t('importStopped')}</Notice> : <Notice tone="warn">{t(step.qr ? 'deleteQr' : 'deleteCsv')}</Notice>}
             <Button size="lg" full onClick={() => ctl.current?.close()}>
               {t('done')}
             </Button>
@@ -281,9 +283,8 @@ function QrPreview({ q, entries, onQ, onText, onRun }: { q: QrState; entries: En
   const mode = q.mode ?? 'new';
   const items = planQr(q.accounts, entries, mode);
   const canAttach = planQr(q.accounts, entries, 'attach').some((i) => i.kind !== 'new');
-  const existing = new Set(entries.map(dupKey));
   const fresh = items.filter((i) => i.kind === 'new');
-  const dups = fresh.filter((i) => existing.has(dupKey(qrEntry(i.a)))).length;
+  const dups = countKnown(fresh.map((i) => qrEntry(i.a)), entries);
   const todo = items.length - items.filter((i) => i.kind === 'has').length;
   const more = q.batch && q.batch.seen.length < q.batch.size;
   const go = () =>
@@ -296,7 +297,7 @@ function QrPreview({ q, entries, onQ, onText, onRun }: { q: QrState; entries: En
     <>
       {q.err && <Notice tone="err">{t(q.err === 'none' ? 'qrNone' : QR_ERRORS[q.err])}</Notice>}
       <div class="card summary">
-        <p class="t2">{t('found', { n: items.length })}</p>
+        <p class="t2">{t('found', { c: accountCount(items.length) })}</p>
         {q.batch && <p class="callout">{t('qrScanned', { a: q.batch.seen.length, n: q.batch.size })}</p>}
         {q.skipped > 0 && <p class="callout">{t('qrSkipped', { s: q.skipped })}</p>}
         {mode === 'new' && dups > 0 && <p class="callout">{t('duplicates', { d: dups })}</p>}

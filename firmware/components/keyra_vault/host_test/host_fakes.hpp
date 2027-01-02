@@ -32,6 +32,10 @@ class MemStorage : public Storage {
   int failAfter = -1;
   // Like failAfter, but models LittleFS LFS_ERR_NOSPC / VFS ENOSPC.
   int noSpaceAfter = -1;
+  // The flash still reads but takes no write, rename, remove or format any more.
+  bool readOnly = false;
+  // Reading this path fails (an I/O error, not a missing file).
+  std::string failRead;
 
   void reboot() {
     dead = false;
@@ -58,14 +62,34 @@ class MemStorage : public Storage {
 class MemCounter : public Counter {
  public:
   uint32_t value = 0;
+  bool moved = false;
+  bool damaged = false;
   bool failStore = false;
+  const PowerRail* rail = nullptr;  // NVS is on the same flash chip
   bool load(uint32_t& v) override {
     v = value;
     return true;
   }
   bool store(uint32_t v) override {
-    if (failStore) return false;
+    if (failStore || (rail && rail->dead)) return false;
     value = v;
+    return true;
+  }
+  bool loadMoved(bool& m) override {
+    m = moved;
+    return true;
+  }
+  bool storeMoved() override {
+    if (failStore || (rail && rail->dead)) return false;
+    return moved = true;
+  }
+  bool loadDamaged(bool& d) override {
+    d = damaged;
+    return true;
+  }
+  bool storeDamaged(bool d) override {
+    if (failStore || (rail && rail->dead)) return false;
+    damaged = d;
     return true;
   }
 };
@@ -103,6 +127,8 @@ HeapStats heapStats();
 // The storage behind the free functions (host_platform.cpp), for injecting failures.
 MemStorage& hostStorage();
 extern size_t largestAlloc;  // biggest single mem::alloc so far; tests reset it
+extern size_t failAllocOf;  // mem::alloc of exactly this size fails; 0 = none
 void failNextWrite();  // the next write, rename or remove fails once
+std::vector<uint8_t>* hostFile(const std::string& path);  // its bytes, to damage; null when there is none
 
 }  // namespace keyra::vault::test

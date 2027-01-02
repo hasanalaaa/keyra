@@ -74,12 +74,14 @@ export interface Presence {
   awaiting: boolean;
   op: PresenceOp | null;
   expiresIn: number;
+  /** The access token that asked (SPEC §17); absent when a browser did. */
+  by?: string;
   result: PresenceResult | null;
 }
 
 export interface DeviceState {
   storageReady?: boolean;
-  device: { board?: string; name: string; version: string; model: string; mac: string; powerDip: boolean }; // powerDip: this boot followed a brownout reset
+  device: { board?: string; name: string; version: string; model: string; mac: string; powerDip: boolean; tempC?: number }; // powerDip: this boot followed a brownout reset; tempC: the chip, with a session
   initialized: boolean;
   unlocked: boolean;
   session: boolean;
@@ -247,6 +249,12 @@ export interface TrustedBrowser {
   created: number; // unix seconds, 0 = unknown
   lastSeen: number;
   current: boolean;
+}
+
+/** SPEC §6.1: accounts missing from the list because their stored data is damaged. No `accounts`: nobody can tell how many. */
+export interface Damage {
+  files: number;
+  accounts?: number;
 }
 
 export interface EntrySummary {

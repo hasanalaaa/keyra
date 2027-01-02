@@ -103,7 +103,7 @@ struct TypeRequest {
   // vault::Entry::revision when armed (entry actions and sequences): the press
   // types that version of the account or nothing (entryChanged()).
   uint32_t revision = 0;
-  uint32_t usbSession = 0;  // set by arm(): the USB connection a USB action is bound to (0 = none)
+  uint32_t usbSession = 0;  // set by arm(), at the latest by the press: the USB connection a USB action is bound to (0 = none)
   uint32_t serial = 0;      // set by arm(): names this request in track()
   std::string requestId{};  // set by arm(): names this request to its owner (SPEC §12.6a)
 };
@@ -136,6 +136,7 @@ struct Presence {
   Op op = Op::Setup;
   bool awaiting = false;  // false while the approved op is running
   int64_t expiresInMs = 0;
+  std::string owner;  // while awaiting: who armed it, as Pending::owner
 };
 
 // The presence op body. It owns any secrets it needs and must wipe them in its
@@ -203,8 +204,8 @@ class Machine {
   Withdraw cancel(const std::string& caller, const std::function<bool(const std::string& owner)>& foreign,
                   const std::string& requestId = {});
   // Withdraws the waiting item (type action or presence op) when `owner` armed
-  // it, and keeps a sequence of theirs that is typing now from arming its next
-  // part; false (and nothing changes) otherwise. Called when a session ends
+  // it, and stops what is typing for them before its next key or text
+  // (mayGoOn); false (and nothing changes) otherwise. Called when a session ends
   // without a lock (trusted browser removed, session evicted) and for tokens.
   bool cancelOwned(const std::string& owner);
   // cancelOwned() for one request of `owner` (an access token's cancel with a
@@ -220,7 +221,8 @@ class Machine {
   // For ops requested without a session (setup, factory reset, trust): owned
   // by nobody, so they never displace anything and nothing displaces them.
   std::optional<Armed> tryAwaitPresence(Op op, Commit commit) { return awaitPresence(op, std::move(commit), {}); }
-  // Lock ends every session, so items armed through a session must not outlive it.
+  // Lock ends every session, so items armed through a session must not outlive
+  // it; what nobody owns (setup, factory reset while locked, trust) stays.
   void dropSessionItems();
   // Withdraws a waiting `op` that nobody owns (armed without a session). Called
   // when someone proves the passphrase: a factory reset any device on the
@@ -243,19 +245,29 @@ class Machine {
   // re-plug). Armed with nothing plugged in, it stays unbound (no_usb at the press).
   void setUsbMounted(bool mounted);
   // Effect::Run moves the request (with any free text) out to the caller.
-  // `pressedAt`: when the button reported the press (now_()'s clock). A press
-  // older than the item in the slot, or than the end of the last commit, does
-  // nothing (Effect::None): it was queued while the actions task was busy, and
-  // must not approve what somebody armed after it was made.
+  // `pressedAt`: when the press was made (io::nextButton, now_()'s clock). A
+  // press older than the item in the slot, or than the end of the last commit,
+  // does nothing (Effect::None): it was under way or queued, and must not
+  // approve what somebody armed after it was made.
   Decision onButton(Button b, bool unlocked, int64_t pressedAt);
+  // A FIDO request waits too: whether a short press is for the item here all
+  // the same. Nothing can be signed while Keyra is locked, so the press that
+  // lets a browser in (or finishes setup) comes first. Not a factory reset: a
+  // press meant for a website must never erase.
+  bool comesBeforeFido(bool unlocked);
   // Whether a press was made before the last commit finished: it waited in
   // the queue, and is not a FIDO touch either. (Only the commit counts here:
   // arming a type action must not swallow a touch meant for a website.)
   bool pressedBeforeCommitEnd(int64_t pressedAt);
   // A sequence part typed fine with more to come: the action is armed again
   // for its next part (fresh 60 s) with the same owner, unless something else
-  // was armed meanwhile or its owner was withdrawn (cancelOwned, lock).
+  // was armed meanwhile or mayGoOn() says no.
   void typingFinished(const TypeRequest& req, Code code);
+  // Asked before each key or text of the job being typed. Typed: go on.
+  // HostChanged: the USB connection it started on ended, whatever is plugged in
+  // now. Cancelled: Keyra locked or its owner was withdrawn. Nothing more of
+  // the job may be typed then.
+  Code mayGoOn(const TypeRequest& req);
   void commitFinished(bool ok);
 
   std::optional<Pending> pending();
@@ -279,6 +291,7 @@ class Machine {
   void finishedLocked(uint32_t serial, bool presence, Code code, OpCode opCode, bool superseded = false);
   // Hands the armed type action to the caller (Effect::Run) and frees the slot.
   void runLocked(Decision& d);
+  Code mayGoOnLocked(const TypeRequest& req) const;
   void lastLocked(const TypeRequest& req, Code code, int64_t at, bool superseded = false);
   uint32_t nextSerialLocked();
   // A new requestId for the item `serial` of `owner`, remembered for trackRequest().
@@ -315,7 +328,7 @@ class Machine {
   uint32_t lastSerial_ = 0;     // last one handed out
   uint32_t typingSerial_ = 0;   // while typing_
   std::string typingOwner_;     // while typing_: owner_ of the request being typed
-  bool typingWithdrawn_ = false;  // while typing_: its owner is gone, arm no next part
+  bool typingWithdrawn_ = false;  // while typing_: its owner is gone, type no more of it
   uint32_t runningSerial_ = 0;  // while running_
   std::string requestId_;       // of the item in the slot
   struct Finished {

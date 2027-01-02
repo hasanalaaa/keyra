@@ -129,6 +129,29 @@ void testHeldAtBootIgnored() {
   CHECK_EQ(s.count(Press::Short), 1);
 }
 
+// A short press counts from the moment the finger went down, a long one from
+// the moment it is recognised (it locks whatever appeared while it was held).
+void testWhenAPressWasMade() {
+  Sim s;
+  s.hold(false, 100);
+  const uint32_t down = s.t;
+  s.hold(true, 400);
+  s.hold(false, 200);
+  CHECK_EQ(s.count(Press::Short), 1);
+  CHECK_EQ(s.c.madeAt(), down);
+  // Contact chatter: the press begins with the contact that held.
+  for (int i = 0; i < 6; ++i) s.hold(i % 2 == 0, 3);
+  const uint32_t held = s.t;
+  s.hold(true, 100);
+  s.hold(false, 200);
+  CHECK_EQ(s.count(Press::Short), 2);
+  CHECK_EQ(s.c.madeAt(), held);
+  const uint32_t longDown = s.t;
+  s.hold(true, 2000);
+  CHECK_EQ(s.count(Press::Long), 1);
+  CHECK_EQ(s.c.madeAt(), longDown + ButtonClassifier::kLongMs);
+}
+
 void testClockWrap() {
   Sim s(0xFFFFFF00u);  // wraps during the press
   s.hold(false, 100);
@@ -152,6 +175,7 @@ int main() {
   testGlitchShorterThanDebounceIgnored();
   testTenMsPolling();
   testHeldAtBootIgnored();
+  testWhenAPressWasMade();
   testClockWrap();
   TEST_MAIN_END();
 }

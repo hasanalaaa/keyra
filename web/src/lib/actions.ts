@@ -21,8 +21,8 @@ export type Phase =
 export function useNow(active: boolean, ms = 1000): number {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
+    setNow(Date.now()); // also when it stops: what ended between two ticks must not stay in the future
     if (!active) return;
-    setNow(Date.now());
     const h = setInterval(() => setNow(Date.now()), ms);
     return () => clearInterval(h);
   }, [active, ms]);
@@ -32,6 +32,15 @@ export function useNow(active: boolean, ms = 1000): number {
 /** SPEC §12.6a: the device's answer about our own request, when this poll asked about it. */
 export function ownRequest(d: DeviceState | null | undefined, requestId: string | null | undefined): RequestStatus | null {
   return requestId && d?.request?.requestId === requestId ? d.request : null;
+}
+
+/**
+ * Whether `last` / `presence.result`, which name no request, may be about ours: only when the device cannot
+ * answer by its id (older firmware, or forgotten). Otherwise they may be an older request's, which ours
+ * replaced: taking that "cancelled" for ours once closed an erase screen while Keyra still waited.
+ */
+export function unnamedMayBeOurs(requestId: string | undefined, r: RequestStatus | null): boolean {
+  return !requestId || r?.state === 'none';
 }
 
 /** How our own type action ended, or null while it has not. 'superseded': a newer one of ours replaced it. */
@@ -106,7 +115,8 @@ export function useTypeAction(id: number, free: 'test' | 'text' | 'probe' = 'tes
     const a = act;
     if (!d || !a || app.deviceAt < a.startedAt) return;
     // The device names our own request: its outcome, never another one's (SPEC §12.6a).
-    const own = typeOutcome(ownRequest(d, a.requestId));
+    const req = ownRequest(d, a.requestId);
+    const own = typeOutcome(req);
     if (own === 'superseded') return setAct(null); // replaced by a newer action of ours
     if (own) return ended(own);
     if (matches(d, a)) {
@@ -116,12 +126,12 @@ export function useTypeAction(id: number, free: 'test' | 'text' | 'probe' = 'tes
     }
     const last = d.last;
     const elapsed = Date.now() - a.startedAt;
-    if (last && last.at <= RESULT_FRESH_MS && last.at < elapsed && (!last.what || last.what === a.what)) {
+    if (unnamedMayBeOurs(a.requestId, req) && last && last.at <= RESULT_FRESH_MS && last.at < elapsed && (!last.what || last.what === a.what)) {
       ended(last.code);
       return;
     }
-    if (d.pending) {
-      setAct(null); // replaced by an action started elsewhere
+    if (d.pending || d.presence.awaiting) {
+      setAct(null); // replaced by a request started elsewhere
       return;
     }
     if (!a.goneAt) setAct({ ...a, goneAt: Date.now() });
@@ -267,7 +277,14 @@ export function usePresence(op: PresenceOp, opts: { doneOnDisconnect?: boolean }
 
   useEffect(() => (st?.requestId ? trackRequest(st.requestId) : undefined), [st?.requestId]);
 
-  useEffect(() => withdraw, []); // unmounted while waiting
+  const gone = useRef(false);
+  useEffect(
+    () => () => {
+      gone.current = true;
+      withdraw(); // unmounted while waiting
+    },
+    [],
+  );
 
   const finish = (p: PresencePhase) => {
     active.current = false;
@@ -285,10 +302,11 @@ export function usePresence(op: PresenceOp, opts: { doneOnDisconnect?: boolean }
     const d = app.device;
     if (!d || app.deviceAt < st.startedAt) return;
     // The device names our own op: its outcome, never another one's (SPEC §12.6a).
-    const own = presenceOutcome(ownRequest(d, st.requestId));
+    const req = ownRequest(d, st.requestId);
+    const own = presenceOutcome(req);
     if (own) return finish({ kind: own });
     const r = d.presence.result;
-    if (r && r.op === op && r.at < Date.now() - st.startedAt) return finish({ kind: r.code });
+    if (unnamedMayBeOurs(st.requestId, req) && r && r.op === op && r.at < Date.now() - st.startedAt) return finish({ kind: r.code });
     if (d.presence.awaiting && d.presence.op === op) {
       const deadline = Date.now() + d.presence.expiresIn;
       if (!st.seen || Math.abs(deadline - st.deadline) > 400) {
@@ -298,15 +316,21 @@ export function usePresence(op: PresenceOp, opts: { doneOnDisconnect?: boolean }
     } else if (Date.now() > st.deadline + 5000) finish({ kind: 'expired' }); // result never arrived
   }, [app.device, app.online]);
 
-  const begin = (startedAt: number, r: Awaiting) => {
+  /** False when this screen closed while the request was on its way: the op is withdrawn, not left armed unseen. */
+  const begin = (startedAt: number, r: Awaiting): boolean => {
     active.current = true;
     armedAt.current = startedAt;
     token.current = r.cancel ?? null;
     requestId.current = r.requestId;
     if (r.cancel) keepCancelToken(op, r.cancel);
+    if (gone.current) {
+      withdraw();
+      return false;
+    }
     const deadline = Date.now() + r.expiresIn;
     setSt({ startedAt, deadline, total: r.expiresIn, seen: false, requestId: r.requestId });
     setPhase({ kind: 'ready', deadline, total: r.expiresIn });
+    return true;
   };
 
   /** Sends the request that opens the op; false (with a toast) when the device refused it. */
@@ -383,7 +407,7 @@ export function usePressGate(op: PresenceOp) {
     return new Promise<T | null>((resolve) => {
       waiting.current?.resolve(null);
       waiting.current = { retry: req, resolve: resolve as (v: unknown) => void };
-      presence.watch(sent, r);
+      if (!presence.watch(sent, r)) resolve(null);
     });
   }
 

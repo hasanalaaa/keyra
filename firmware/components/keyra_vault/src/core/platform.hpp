@@ -35,12 +35,21 @@ class Storage {
   virtual Failure lastFailure() const { return Failure::Other; }
 };
 
-// The persisted unlock-failure counter (survives reboots and factory-reset clears it).
+// What the vault keeps outside its filesystems (NVS).
 class Counter {
  public:
   virtual ~Counter() = default;
+  // The persisted unlock-failure counter (survives reboots and factory-reset clears it).
   virtual bool load(uint32_t& value) = 0;  // absent → 0
   virtual bool store(uint32_t value) = 0;  // 0 may erase the key
+  // The vault has left the partition for the tail, for a partition that can no
+  // longer be made to say so itself (Vault::retirePartition). Never cleared.
+  virtual bool loadMoved(bool& moved) = 0;  // absent → false
+  virtual bool storeMoved() = 0;
+  // The last unlock found an account in the partition that does not open. The move
+  // to the tail runs before any unlock, without the key, and waits for this to clear.
+  virtual bool loadDamaged(bool& damaged) = 0;  // absent → false
+  virtual bool storeDamaged(bool damaged) = 0;
 };
 
 enum class Hash { Sha1, Sha256, Sha512 };
@@ -89,6 +98,9 @@ struct Platform {
   // The second filesystem in the upper 8 MB of a 16 MB flash, or null (8 MB
   // boards). With one, the vault moves there once (Vault::migrate) and stays.
   Storage* tail = nullptr;
+  // The same counter for browsers the owner trusted (Vault::unlock `trusted`);
+  // null: they count with everyone else.
+  Counter* trustedCounter = nullptr;
 };
 
 }  // namespace keyra::vault

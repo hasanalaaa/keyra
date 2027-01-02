@@ -139,8 +139,8 @@ bool Machine::cancelOwned(const std::string& owner) {
   const int64_t now = now_();
   expireLocked(now);
   if (owner.empty()) return false;
-  // A sequence part being typed cannot be stopped midway, but its next part
-  // must not be armed again for an owner that is gone.
+  // What is being typed stops before its next key or text, and a sequence's
+  // next part is not armed again for an owner that is gone.
   const bool typingOwned = typing_ && typingOwner_ == owner;
   if (typingOwned) typingWithdrawn_ = true;
   if (kind_ == Kind::None || owner != owner_) return typingOwned;
@@ -193,8 +193,8 @@ std::optional<Machine::Armed> Machine::awaitPresence(Op op, Commit commit, const
 
 void Machine::dropSessionItems() {
   std::lock_guard<std::mutex> lock(mu_);
-  if (typing_) typingWithdrawn_ = true;  // no next sequence part after the lock
-  const bool sessionOp = kind_ == Kind::Presence && !publicOp(op_);
+  if (typing_) typingWithdrawn_ = true;  // nothing more of it after the lock
+  const bool sessionOp = kind_ == Kind::Presence && (!owner_.empty() || !publicOp(op_));
   if (kind_ == Kind::Type) lastLocked(req_, Code::Cancelled, now_());
   if (sessionOp) recordOpLocked(op_, OpCode::Cancelled, now_());
   if (kind_ == Kind::Type || sessionOp) clearSlotLocked();
@@ -217,6 +217,8 @@ void Machine::setLinkReady(bool ready) {
 
 void Machine::runLocked(Decision& d) {
   d.effect = Effect::Run;
+  // Armed with nothing plugged in: the computer there now is the one it starts on.
+  if (req_.target.kind == Target::Kind::Usb && req_.usbSession == 0 && usbMounted_) req_.usbSession = usbSession_;
   d.run = std::move(req_);
   typing_ = true;
   typingSerial_ = d.run.serial;
@@ -281,6 +283,12 @@ bool HostWatch::bleLost(const BtAddr& addr, bool unlocked, bool enabled) {
   return hit;
 }
 
+bool Machine::comesBeforeFido(bool unlocked) {
+  std::lock_guard<std::mutex> lock(mu_);
+  expireLocked(now_());
+  return !unlocked && kind_ == Kind::Presence && (op_ == Op::TrustBrowser || op_ == Op::Setup);
+}
+
 bool Machine::pressedBeforeCommitEnd(int64_t pressedAt) {
   std::lock_guard<std::mutex> lock(mu_);
   return pressedAt < committedAt_;
@@ -330,6 +338,16 @@ Decision Machine::onButton(Button b, bool unlocked, int64_t pressedAt) {
   return d;
 }
 
+Code Machine::mayGoOnLocked(const TypeRequest& req) const {
+  if (req.usbSession != 0 && (!usbMounted_ || req.usbSession != usbSession_)) return Code::HostChanged;
+  return typingWithdrawn_ ? Code::Cancelled : Code::Typed;
+}
+
+Code Machine::mayGoOn(const TypeRequest& req) {
+  std::lock_guard<std::mutex> lock(mu_);
+  return mayGoOnLocked(req);
+}
+
 void Machine::typingFinished(const TypeRequest& req, Code code) {
   std::lock_guard<std::mutex> lock(mu_);
   const int64_t now = now_();
@@ -338,7 +356,8 @@ void Machine::typingFinished(const TypeRequest& req, Code code) {
   const std::string owner = std::move(typingOwner_);
   typingOwner_.clear();
   if (code == Code::Typed && req.what == What::Sequence && req.seq && req.part + 1 < req.seq->parts) {
-    if (kind_ == Kind::None && !typingWithdrawn_) {  // waits for the {PRESS}: same request, next part
+    code = mayGoOnLocked(req);
+    if (kind_ == Kind::None && code == Code::Typed) {  // waits for the {PRESS}: same request, next part
       kind_ = Kind::Type;
       owner_ = owner;  // still that session's: it alone may replace or cancel it (SPEC §12.5a)
       req_ = req;
@@ -349,7 +368,7 @@ void Machine::typingFinished(const TypeRequest& req, Code code) {
       freshFrom_ = now;  // {PRESS} means a new press, not one made while typing
       return;
     }
-    code = Code::Cancelled;  // replaced while this part typed, or its owner's session ended
+    if (code == Code::Typed) code = Code::Cancelled;  // replaced while this part typed
   }
   lastLocked(req, code, now);
   flashLocked(code == Code::Typed ? Indicator::Success : Indicator::Error, now, kFlashMs);
@@ -453,8 +472,8 @@ std::optional<Presence> Machine::presence() {
   std::lock_guard<std::mutex> lock(mu_);
   const int64_t now = now_();
   expireLocked(now);
-  if (kind_ == Kind::Presence) return Presence{op_, true, deadline_ - now};
-  if (running_) return Presence{*running_, false, 0};
+  if (kind_ == Kind::Presence) return Presence{op_, true, deadline_ - now, owner_};
+  if (running_) return Presence{*running_, false, 0, {}};
   return std::nullopt;
 }
 

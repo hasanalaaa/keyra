@@ -6,8 +6,10 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "keyra/ble.hpp"
+#include "peer_store.hpp"
 
 namespace keyra::ble {
 
@@ -73,6 +75,27 @@ class Demand {
 // bond here and is re-pairing (its old keys get replaced, so it never needs a
 // free slot). New hosts need the window and a free slot.
 bool mayPair(bool windowOpen, bool known, size_t bonds);
+
+// What a bonded host asking for new keys has shown of being that host.
+enum class Proof {
+  None,            // it sends from the bond's address, which anyone in range can copy
+  PrivateAddress,  // it sends from a private address only the bond's identity key makes
+  OldKeys,         // its link is encrypted with the bond's own keys
+};
+
+// Whether the bond may make room for the new keys. One renewal at a time
+// (`another`: a different link's is under way): the old keys of only one host
+// are kept to go back to.
+bool mayReplaceBond(bool windowOpen, Proof proof, bool another);
+
+// Whether a pairing may store its bond under `claimed`, the identity the host
+// names at the end of it. NimBLE takes the host's word and files the new keys
+// over whatever bond is there, so without this rule any host let in to pair
+// could take another's bond, or its address with the other type: the app, tags
+// and tokens choose a target by the address alone. `renewing`: the host whose
+// old bond was dropped for this very pairing; it has to come back as itself.
+bool mayTakeIdentity(const peers::Key& claimed, const std::vector<peers::Key>& bonds,
+                     const std::optional<peers::Key>& renewing);
 
 // Whether a freshly connected host may stay connected before it encrypts.
 // Outside the window only bonded hosts get through the accept list; this is

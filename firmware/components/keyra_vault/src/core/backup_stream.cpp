@@ -10,7 +10,6 @@
 namespace keyra::vault::backup {
 namespace {
 
-constexpr size_t kMaxEnvelopeBytes = 8 * 1024 * 1024;
 constexpr size_t kMaxEntryJson = 64 * 1024;
 constexpr size_t kMaxPasskeysJson = 128 * 1024;
 constexpr char kDataKey[] = "\"data\":\"";

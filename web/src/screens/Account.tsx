@@ -14,7 +14,7 @@ import { errorText, isLockedError } from '../lib/errors';
 import { copyText } from '../lib/clipboard';
 import { t, type Key } from '../lib/i18n';
 import { go, replace } from '../lib/router';
-import { setState, toast, useApp } from '../lib/store';
+import { getState, setState, toast, useApp } from '../lib/store';
 import { hostOf, siteLink } from '../lib/csv';
 import { handOver } from '../lib/revealed';
 import { shortDate } from '../lib/wifi';
@@ -112,15 +112,18 @@ export function AccountView({ id, mode }: { id: number; mode: 'sheet' | 'pane' }
     go(`/a/${id}/edit`);
   };
   const toggleFav = async () => {
+    const mark = (favorite: boolean) => {
+      // The list as it is now: after a lock there is none, and it must not come back.
+      setState({ entries: getState().entries?.map((x) => (x.id === id ? { ...x, favorite } : x)) ?? null });
+      setEntry((x) => x && { ...x, favorite });
+    };
     const fav = !e.favorite;
-    const prev = app.entries;
-    setState({ entries: prev?.map((x) => (x.id === id ? { ...x, favorite: fav } : x)) ?? null });
-    if (entry) setEntry({ ...entry, favorite: fav });
+    mark(fav);
     try {
       await api.update(id, { favorite: fav });
-    } catch {
-      setState({ entries: prev });
-      toast(t('saveError'), 'error');
+    } catch (err) {
+      mark(!fav);
+      if (!isLockedError(err)) toast(t('saveError'), 'error');
     }
   };
 

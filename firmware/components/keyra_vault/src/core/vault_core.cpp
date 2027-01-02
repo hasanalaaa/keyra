@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "backup_format.hpp"
 #include "backup_stream.hpp"
@@ -30,6 +31,12 @@ constexpr size_t kMetaV1Size = 4 + 1 + kPassBody;
 constexpr size_t kEntryOverhead = 1 + 12 + 16;
 constexpr uint32_t kCalibrationIterations = 10000;
 constexpr uint64_t kCalibrationTargetMs = 1200;
+// Ids are drawn until one is free. Damaged buckets are left alone, so with many of
+// them few draws are good: enough to find the last good one of 128.
+constexpr int kIdTries = 4096;
+// How many accounts a bucket that does not parse may hold: its share of a full vault.
+constexpr size_t kBucketShare = (kMaxEntriesBuckets + bucket::kCount - 1) / bucket::kCount;
+constexpr size_t kNew = SIZE_MAX;  // matchLocked(): no account here
 constexpr uint8_t kHomeMagic[4] = {'K', 'Y', 'R', 'H'};
 constexpr uint8_t kHomeVersion = 1;
 // meta.bin left in the partition after the move: "KYR1" with a version no
@@ -64,6 +71,9 @@ bool endsWith(const std::string& s, const char* suffix) {
 }
 
 bool isStaged(const std::string& name) { return endsWith(name, ".new") || endsWith(name, ".new.tmp"); }
+
+// A sealed entry as far as it shows without the key.
+bool wellFormed(const std::vector<uint8_t>& file) { return file.size() >= kEntryOverhead && file[0] == kEntryVersion; }
 
 bool isTombstone(const std::vector<uint8_t>& b) {
   return b.size() == sizeof kTombstone && std::memcmp(b.data(), kTombstone, sizeof kTombstone) == 0;
@@ -104,20 +114,44 @@ void keepHistory(const Entry& old, Entry& rec) {
   }
 }
 
-struct Identity {  // merge key for imports without a matching id
-  uint32_t id;
-  std::string title, username, url;
-};
+bool sameAccountFields(const Entry& a, const Entry& b) {
+  return a.title == b.title && a.username == b.username && a.url == b.url;
+}
 
-std::string identityKey(const std::string& title, const std::string& username, const std::string& url) {
+size_t accountHash(const Entry& e) {
   std::string key;
-  key.reserve(title.size() + username.size() + url.size() + 30);
-  for (const std::string* field : {&title, &username, &url}) {
+  key.reserve(e.title.size() + e.username.size() + e.url.size() + 30);
+  for (const std::string* field : {&e.title, &e.username, &e.url}) {
     key += std::to_string(field->size());
     key += ':';
     key += *field;
   }
-  return key;
+  const size_t h = std::hash<std::string>{}(key);
+  wipe(key);
+  return h;
+}
+
+bool sameSecrets(const Entry& a, const Entry& b) {
+  return a.password == b.password && a.totp == b.totp && a.notes == b.notes && a.sequence == b.sequence;
+}
+
+// How sure it is that two entries with the same title, username and url are one
+// account: 3 the same id, 2 not changed since the backup or the same contents, 1 a
+// common past, 0 nothing else.
+constexpr int kSureId = 3;
+int likeness(const Entry& mine, const Entry& theirs) {
+  if (mine.id == theirs.id) return kSureId;
+  if ((mine.updated == theirs.updated && mine.password == theirs.password) || sameSecrets(mine, theirs)) return 2;
+  auto had = [](const Entry& e, const std::string& password) {
+    return e.password == password || std::any_of(e.history.begin(), e.history.end(), [&](const OldPassword& h) {
+             return h.password == password;
+           });
+  };
+  return (mine.created != 0 && mine.created == theirs.created) ||
+                 (!theirs.password.empty() && had(mine, theirs.password)) ||
+                 (!mine.password.empty() && had(theirs, mine.password))
+             ? 1
+             : 0;
 }
 
 class Base64Sink {
@@ -217,16 +251,19 @@ Status Vault::init() {
   for (const char* dir : {"", kEntryDir, "f", bucket::kDir}) {
     std::vector<std::string> names;
     if (!fs_->list(dir, names)) return Status::StorageError;
-    for (const auto& n : names) {
-      if (!endsWith(n, ".tmp")) continue;
-      if (!fs_->remove(join(dir, n))) return storageFailure();
-    }
+    for (const auto& n : names)
+      // Best effort: a flash that takes no more writes must still open, so that
+      // the owner can read the accounts and make a backup. Nothing reads a *.tmp.
+      if (endsWith(n, ".tmp")) (void)fs_->remove(join(dir, n));
   }
   if (Status s = settleRestore(); s != Status::Ok) return s;
-  uint32_t failures;
+  uint32_t failures, trusted = 0;
   if (!p_.counter.load(failures)) return Status::StorageError;
+  if (p_.trustedCounter && !p_.trustedCounter->load(trusted)) return Status::StorageError;
   failures_ = failures;
+  trustedFailures_ = trusted;
   lockedUntilMs_ = p_.clock.monotonicMs() + unlockDelayMs(failures);
+  trustedLockedUntilMs_ = p_.clock.monotonicMs() + unlockDelayMs(trusted);
 
   Status s = loadMeta();
   if (s == Status::NotInitialized) {
@@ -379,7 +416,11 @@ Status Vault::removeStaged() {
 Status Vault::settleRestore() {
   std::vector<uint8_t> marker;
   switch (fs_->read(kRestoreMarker, marker)) {
-    case Storage::Read::NotFound: return removeStaged();  // never committed: roll back
+    case Storage::Read::NotFound:
+      // Never committed: roll back. Best effort, as for *.tmp in init(): staged
+      // files are not read, and a later replace starts by removing them or fails.
+      (void)removeStaged();
+      return Status::Ok;
     case Storage::Read::Error: return Status::StorageError;
     case Storage::Read::Ok: break;
   }
@@ -482,9 +523,9 @@ Status Vault::setup(const std::string& passphrase) {
   if (!fs_->remove(kActivityPath) || !fs_->remove(kActivityAsidePath) || !fs_->remove(kTokensPath) ||
       !fs_->remove(kTagsPath) || !fs_->remove(kFidoCounterPath))
     return storageFailure();
-  if (!p_.counter.store(0)) return Status::StorageError;
-  failures_ = 0;
-  lockedUntilMs_ = 0;
+  if (!storeNoFailures()) return Status::StorageError;
+  failures_ = trustedFailures_ = 0;
+  lockedUntilMs_ = trustedLockedUntilMs_ = 0;
 
   Key dek;
   if (!p_.crypto.random(dek.data(), dek.size())) return Status::StorageError;
@@ -498,6 +539,7 @@ Status Vault::setup(const std::string& passphrase) {
   dek_ = dek;
   mem::zeroize(dek.data(), dek.size());
   slots_.clear();
+  forgetDamage();
   initialized_ = unlocked_ = true;
   ++generation_;
   return Status::Ok;
@@ -529,37 +571,46 @@ Status Vault::recoveryKek(const RecoveryKey& key, const uint8_t salt[16], Key& o
   return ok ? Status::Ok : Status::StorageError;
 }
 
-Status Vault::attempt(const std::function<Status(Key&)>& open, Key& dek, uint32_t* retryAfterMs) {
+bool Vault::storeNoFailures() {
+  return p_.counter.store(0) && (!p_.trustedCounter || p_.trustedCounter->store(0));
+}
+
+Status Vault::attempt(const std::function<Status(Key&)>& open, Key& dek, uint32_t* retryAfterMs, bool trusted) {
+  trusted = trusted && p_.trustedCounter;
+  Counter& counter = trusted ? *p_.trustedCounter : p_.counter;
+  uint32_t& failures = trusted ? trustedFailures_ : failures_;
+  uint64_t& lockedUntilMs = trusted ? trustedLockedUntilMs_ : lockedUntilMs_;
   uint64_t now = p_.clock.monotonicMs();
-  if (now < lockedUntilMs_) {
-    if (retryAfterMs) *retryAfterMs = uint32_t(std::min<uint64_t>(lockedUntilMs_ - now, UINT32_MAX));
+  if (now < lockedUntilMs) {
+    if (retryAfterMs) *retryAfterMs = uint32_t(std::min<uint64_t>(lockedUntilMs - now, UINT32_MAX));
     return Status::RateLimited;
   }
   // Persist the attempt before doing any work, so cutting power mid-KDF still counts.
-  uint32_t n = failures_ == UINT32_MAX ? failures_ : failures_ + 1;
-  if (!p_.counter.store(n)) return Status::StorageError;
-  failures_ = n;
+  uint32_t n = failures == UINT32_MAX ? failures : failures + 1;
+  if (!counter.store(n)) return Status::StorageError;
+  failures = n;
 
   Status s = open(dek);
   if (s != Status::Ok) mem::zeroize(dek.data(), dek.size());
   if (s == Status::WrongPassphrase) {
     uint32_t delay = unlockDelayMs(n);
-    lockedUntilMs_ = p_.clock.monotonicMs() + delay;
+    lockedUntilMs = p_.clock.monotonicMs() + delay;
     if (retryAfterMs) *retryAfterMs = delay;
     return s;
   }
   if (s != Status::Ok) return s;
-  if (!p_.counter.store(0)) {
+  if (!storeNoFailures()) {
     mem::zeroize(dek.data(), dek.size());
     return Status::StorageError;
   }
-  failedBefore_ = n - 1;  // n counted this (successful) attempt too
-  failures_ = 0;
-  lockedUntilMs_ = 0;
+  failedBefore_ = failures_ + trustedFailures_ - 1;  // n counted this (successful) attempt too
+  failures_ = trustedFailures_ = 0;
+  trustedLockedUntilMs_ = 0;
+  if (!trusted) lockedUntilMs_ = 0;  // else strangers still wait out what they ran up
   return Status::Ok;
 }
 
-Status Vault::attempt(const std::string& pass, Key& dek, uint32_t* retryAfterMs) {
+Status Vault::attempt(const std::string& pass, Key& dek, uint32_t* retryAfterMs, bool trusted) {
   return attempt(
       [&](Key& out) {
         Key kek;
@@ -568,10 +619,10 @@ Status Vault::attempt(const std::string& pass, Key& dek, uint32_t* retryAfterMs)
         mem::zeroize(kek.data(), kek.size());
         return s;
       },
-      dek, retryAfterMs);
+      dek, retryAfterMs, trusted);
 }
 
-Status Vault::attempt(const RecoveryKey& key, Key& dek, uint32_t* retryAfterMs) {
+Status Vault::attempt(const RecoveryKey& key, Key& dek, uint32_t* retryAfterMs, bool trusted) {
   return attempt(
       [&](Key& out) {
         if (!meta_.hasRecovery) return Status::WrongPassphrase;  // indistinguishable from a wrong key
@@ -581,7 +632,7 @@ Status Vault::attempt(const RecoveryKey& key, Key& dek, uint32_t* retryAfterMs) 
         mem::zeroize(kek.data(), kek.size());
         return s;
       },
-      dek, retryAfterMs);
+      dek, retryAfterMs, trusted);
 }
 
 Status Vault::finishUnlock(Key& dek) {
@@ -605,14 +656,14 @@ Status Vault::finishUnlock(Key& dek) {
   return Status::Ok;
 }
 
-Status Vault::unlock(const std::string& passphrase, uint32_t* retryAfterMs) {
+Status Vault::unlock(const std::string& passphrase, uint32_t* retryAfterMs, bool trusted) {
   std::lock_guard<std::mutex> g(m_);
   if (retryAfterMs) *retryAfterMs = 0;
   if (Status s = ready(); s != Status::Ok) return s;
   if (!initialized_) return Status::NotInitialized;
 
   Key dek;
-  Status s = attempt(passphrase, dek, retryAfterMs);
+  Status s = attempt(passphrase, dek, retryAfterMs, trusted);
   if (s != Status::Ok) return s;
   return finishUnlock(dek);
 }
@@ -623,19 +674,19 @@ Status Vault::checkRecovery(const RecoveryKey& key, uint32_t* retryAfterMs) {
   if (Status s = ready(); s != Status::Ok) return s;
   if (!initialized_) return Status::NotInitialized;
   Key dek;
-  Status s = attempt(key, dek, retryAfterMs);
+  Status s = attempt(key, dek, retryAfterMs, false);
   mem::zeroize(dek.data(), dek.size());
   return s;
 }
 
-Status Vault::recover(const RecoveryKey& key, const std::string& next, uint32_t* retryAfterMs) {
+Status Vault::recover(const RecoveryKey& key, const std::string& next, uint32_t* retryAfterMs, bool trusted) {
   std::lock_guard<std::mutex> g(m_);
   if (retryAfterMs) *retryAfterMs = 0;
   if (Status s = ready(); s != Status::Ok) return s;
   if (!initialized_) return Status::NotInitialized;
   if (next.empty()) return Status::Invalid;
   Key dek;
-  Status s = attempt(key, dek, retryAfterMs);
+  Status s = attempt(key, dek, retryAfterMs, trusted);
   if (s != Status::Ok) return s;
   // The new passphrase wrap is written before the vault opens: a power cut
   // leaves either the old passphrase or the new one working, never neither.
@@ -693,7 +744,7 @@ RecoveryInfo Vault::recoveryInfo() {
 }
 
 Status Vault::openEntry(uint32_t id, const std::vector<uint8_t>& file) {
-  if (file.size() < kEntryOverhead || file[0] != kEntryVersion) return Status::Corrupt;
+  if (!wellFormed(file)) return Status::Corrupt;
   SecureBuf plain;
   if (!plain.alloc(file.size() - kEntryOverhead)) return Status::StorageError;
   const std::string aad = entryAad(id);
@@ -709,9 +760,29 @@ Status Vault::openEntry(uint32_t id, const std::vector<uint8_t>& file) {
   return Status::Ok;
 }
 
+// One account or bucket that does not open must not keep the owner out of the
+// others (docs/SPEC.md §6.1). Only what was read whole and does not open counts: a
+// read, memory or crypto error still fails the unlock, and so does a vault of
+// which nothing opens, which is a wrong key or a lost filesystem.
 Status Vault::loadEntries() {
   slots_.clear();
+  forgetDamage();
   if (Status s = settleRestore(); s != Status::Ok) return s;  // never read a half-done restore
+  if (Status s = readEntries(); s != Status::Ok) return s;
+  const bool damaged = !damaged_.empty();
+  // For the move at the next boot. Best effort: it would carry the record over as it is.
+  if (!buckets_) (void)p_.counter.storeDamaged(damaged);
+  return damaged && slots_.empty() ? Status::Corrupt : Status::Ok;
+}
+
+Status Vault::readEntries() {
+  auto open = [this](uint32_t id, const std::vector<uint8_t>& sealed) {
+    const Status s = openEntry(id, sealed);
+    if (s != Status::Corrupt) return s;
+    damaged_.insert(fileOf(id));
+    ++damagedAccounts_;
+    return Status::Ok;
+  };
   std::vector<std::string> names;
   std::vector<uint8_t> file;
   if (buckets_) {
@@ -721,10 +792,13 @@ Status Vault::loadEntries() {
       uint32_t k;
       if (!bucket::parseName(name, k, ".bin")) continue;  // not ours
       if (fs_->read(bucket::path(k), file) != Storage::Read::Ok) return Status::StorageError;
-      // A damaged bucket fails the unlock like a damaged entry file: never skipped.
-      if (!bucket::parse(file, k, records)) return Status::Corrupt;
+      if (!bucket::parse(file, k, records)) {
+        damaged_.insert(k);
+        ++uncounted_;
+        continue;
+      }
       for (const auto& rec : records)
-        if (Status s = openEntry(rec.id, rec.sealed); s != Status::Ok) return s;
+        if (Status s = open(rec.id, rec.sealed); s != Status::Ok) return s;
     }
     return Status::Ok;
   }
@@ -734,9 +808,38 @@ Status Vault::loadEntries() {
     uint32_t id;
     if (!parseEntryName(name, id)) continue;  // not ours; never decrypted, never listed
     if (fs_->read(entryPath(id), file) != Storage::Read::Ok) return Status::StorageError;
-    if (Status s = openEntry(id, file); s != Status::Ok) return s;
+    if (Status s = open(id, file); s != Status::Ok) return s;
   }
   return Status::Ok;
+}
+
+uint32_t Vault::fileOf(uint32_t id) const { return buckets_ ? bucket::of(id) : id; }
+
+bool Vault::inDamagedFile(uint32_t id) const { return damaged_.count(fileOf(id)) != 0; }
+
+size_t Vault::damagedPlaces() const { return damagedAccounts_ + uncounted_ * kBucketShare; }
+
+void Vault::forgetDamage() {
+  damaged_.clear();
+  damagedAccounts_ = uncounted_ = 0;
+}
+
+Damage Vault::damage() {
+  std::lock_guard<std::mutex> g(m_);
+  if (!unlocked_) return {};
+  return {damaged_.size(), damagedAccounts_, uncounted_ == 0};
+}
+
+Status Vault::mayWrite(uint32_t id, bool remove) const {
+  if (inDamagedFile(id)) return Status::Corrupt;
+  // Without its last readable account the next unlock would take it for a lost vault.
+  return remove && slots_.size() == 1 && !damaged_.empty() ? Status::Corrupt : Status::Ok;
+}
+
+Status Vault::checkChange(uint32_t id, bool remove) {
+  std::lock_guard<std::mutex> g(m_);
+  if (Status s = requireUnlocked(); s != Status::Ok) return s;
+  return find(id) ? mayWrite(id, remove) : Status::NotFound;
 }
 
 void Vault::lock() {
@@ -758,9 +861,9 @@ Vault::Slot* Vault::find(uint32_t id) {
 }
 
 bool Vault::newId(uint32_t& id) {
-  for (int tries = 0; tries < 32; ++tries) {
+  for (int tries = 0; tries < kIdTries; ++tries) {
     if (!p_.crypto.random(reinterpret_cast<uint8_t*>(&id), sizeof id)) return false;
-    if (id != 0 && !find(id)) return true;
+    if (id != 0 && !inDamagedFile(id) && !find(id)) return true;
   }
   return false;
 }
@@ -825,6 +928,8 @@ Status Vault::persist(const std::string& path, uint32_t id, const SecureBuf& pla
 }
 
 Status Vault::writeEntries(const std::vector<Change>& changes) {
+  for (const Change& c : changes)  // all of them first: refused means nothing changed
+    if (Status s = mayWrite(c.id, !c.plain); s != Status::Ok) return s;
   if (!buckets_) {
     for (const Change& c : changes) {
       if (c.plain) {
@@ -916,8 +1021,8 @@ Status Vault::put(Entry& e) {
   Entry rec = e;
   Status s = Status::Ok;
   if (e.id == 0) {
-    if (slots_.size() >= maxEntries()) s = Status::Full;
-    else if (!newId(rec.id)) s = Status::StorageError;
+    if (slots_.size() + damagedPlaces() >= maxEntries()) s = Status::Full;
+    else if (!newId(rec.id)) s = damaged_.empty() ? Status::StorageError : Status::Corrupt;
     keepHistory(Entry{}, rec);
   } else if (Slot* slot = find(e.id)) {
     Entry old;
@@ -976,12 +1081,13 @@ Status Vault::touch(uint32_t id, int64_t now, bool password, bool* burned) {
   return s;
 }
 
-Status Vault::changePassphrase(const std::string& cur, const std::string& next, uint32_t* retryAfterMs) {
+Status Vault::changePassphrase(const std::string& cur, const std::string& next, uint32_t* retryAfterMs,
+                               bool trusted) {
   std::lock_guard<std::mutex> g(m_);
   if (Status s = requireUnlocked(); s != Status::Ok) return s;
   if (next.empty()) return Status::Invalid;
   Key dek;
-  Status s = attempt(cur, dek, retryAfterMs);  // a wrong `cur` is throttled like unlock
+  Status s = attempt(cur, dek, retryAfterMs, trusted);  // a wrong `cur` is throttled like unlock
   mem::zeroize(dek.data(), dek.size());
   if (s != Status::Ok) return s;
   Meta m = meta_;  // the recovery wrap (if any) stays
@@ -991,31 +1097,67 @@ Status Vault::changePassphrase(const std::string& cur, const std::string& next, 
 }
 
 Status Vault::exportBackup(const std::string& backupPass, std::string& outJson, bool passkeys,
-                           uint32_t counter) {
+                           uint32_t counter, bool partial) {
   outJson.clear();
   return exportBackupStream(backupPass, [&outJson](const char* bytes, size_t n) {
     outJson.append(bytes, n);
     return true;
-  }, passkeys, counter);
+  }, passkeys, counter, partial);
 }
 
-Status Vault::exportBackupStream(const std::string& backupPass,
-                                  const std::function<bool(const char*, size_t)>& sink,
-                                  bool passkeys, uint32_t counter) {
-  std::lock_guard<std::mutex> g(m_);
-  if (Status s = requireUnlocked(); s != Status::Ok) return s;
-  if (!text::validUtf8(backupPass) || text::codePoints(backupPass) < kMinBackupPass)
-    return Status::Invalid;
-
-  backup::Passkeys pk;
+// Everything that can refuse a backup, before its first byte: a file that looks
+// whole and is not, or that no Keyra would take back, is worse than none.
+Status Vault::prepareExport(bool passkeys, uint32_t counter, bool partial, backup::Passkeys& pk) {
+  bool whole = damaged_.empty();
   if (passkeys) {
     pk.present = true;
     pk.counter = counter;
     if (Status s = loadPasskeysLocked(); s != Status::Ok) return s;
     if (Status s = readWrapKeysLocked(pk.keys, false); s != Status::Ok) return s;
     pk.records.reserve(passkeys_.size());
-    for (const auto& p : passkeys_) pk.records.emplace_back(p.plain.data(), p.plain.data() + p.plain.size());
+    for (const auto& p : passkeys_) {  // an unreadable one has nothing to carry (and an empty record would not restore)
+      if (p.plain.size() != 0) pk.records.emplace_back(p.plain.data(), p.plain.data() + p.plain.size());
+      else whole = false;
+    }
   }
+  if (!whole && !partial) return Status::Corrupt;
+
+  size_t plain = sizeof "{\"entries\":[]}" - 1 + 16;  // and the tag
+  if (pk.present) {
+    SecureString section;
+    backup::writePasskeys(section, pk);
+    plain += section.size();
+    wipe(section);
+  }
+  const Status s = forEachLocked([&](const Entry& e) {
+    SecureString item;
+    backup::writeEntry(item, e);
+    plain += item.size() + 1;  // its comma (one too many for the last)
+    wipe(item);
+    return lockWaiting_ == 0;
+  });
+  if (s != Status::Ok) return s;
+  if (lockWaiting_ != 0) return Status::Locked;
+  return (plain + 2) / 3 * 4 > backup::kMaxExportData ? Status::Full : Status::Ok;
+}
+
+Status Vault::checkExport(bool passkeys, bool partial) {
+  std::lock_guard<std::mutex> g(m_);
+  if (Status s = requireUnlocked(); s != Status::Ok) return s;
+  backup::Passkeys pk;
+  return prepareExport(passkeys, UINT32_MAX, partial, pk);  // the longest counter
+}
+
+Status Vault::exportBackupStream(const std::string& backupPass,
+                                  const std::function<bool(const char*, size_t)>& sink,
+                                  bool passkeys, uint32_t counter, bool partial) {
+  std::lock_guard<std::mutex> g(m_);
+  if (Status s = requireUnlocked(); s != Status::Ok) return s;
+  if (!text::validUtf8(backupPass) || text::codePoints(backupPass) < kMinBackupPass)
+    return Status::Invalid;
+
+  backup::Passkeys pk;
+  if (Status s = prepareExport(passkeys, counter, partial, pk); s != Status::Ok) return s;
 
   uint8_t salt[16] = {}, iv[12] = {};
   const uint32_t iterations = meta_.pass.iterations;
@@ -1182,6 +1324,56 @@ Status Vault::importBackup(const std::string& backupPass, const std::string& jso
   return importPreparedLocked(incoming, pk, replace, added, updated, passkeys);
 }
 
+// Each account here stands for at most one of theirs: two of theirs that share
+// title, username and url are two accounts, and dropping one would lose it. The
+// surest pairs go first, so that neither takes the other's. (n accounts alike cost
+// n² decodes here: a handful in any real vault.)
+Status Vault::matchLocked(const Entry* theirs, size_t n, std::vector<size_t>& match) {
+  std::unordered_multimap<size_t, size_t> byAccount;  // accountHash → slot
+  byAccount.reserve(slots_.size());
+  for (size_t i = 0; i < slots_.size(); ++i) {
+    Entry e;
+    const bool ok = codec::decode(slots_[i].plain.data(), slots_[i].plain.size(), e);
+    if (ok) byAccount.emplace(accountHash(e), i);
+    wipe(e);
+    if (!ok) return Status::Corrupt;
+  }
+  std::vector<bool> claimed(slots_.size(), false);
+  for (int least = kSureId; least >= 0; --least) {
+    for (size_t i = 0; i < n; ++i) {
+      if (match[i] != kNew) continue;
+      const auto range = byAccount.equal_range(accountHash(theirs[i]));
+      for (auto it = range.first; it != range.second && match[i] == kNew; ++it) {
+        const Slot& slot = slots_[it->second];
+        if (claimed[it->second] || (least == kSureId && slot.id != theirs[i].id)) continue;
+        Entry mine;
+        // An older copy in a damaged bucket cannot be brought up to date: theirs comes in beside it.
+        if (codec::decode(slot.plain.data(), slot.plain.size(), mine) && sameAccountFields(mine, theirs[i]) &&
+            likeness(mine, theirs[i]) >= least && (!inDamagedFile(slot.id) || mine.updated >= theirs[i].updated)) {
+          match[i] = it->second;
+          claimed[it->second] = true;
+        }
+        wipe(mine);
+      }
+    }
+  }
+  return Status::Ok;
+}
+
+Status Vault::findKnown(const std::vector<Entry>& rows, std::vector<bool>& known) {
+  std::lock_guard<std::mutex> g(m_);
+  if (Status s = requireUnlocked(); s != Status::Ok) return s;
+  std::vector<size_t> match(rows.size(), kNew);
+  for (size_t i = 0; i < rows.size(); ++i)  // a repeated row is known, and claims no account from another
+    if (std::any_of(rows.begin(), rows.begin() + long(i),
+                    [&](const Entry& e) { return sameAccountFields(e, rows[i]) && sameSecrets(e, rows[i]); }))
+      match[i] = 0;
+  if (Status s = matchLocked(rows.data(), rows.size(), match); s != Status::Ok) return s;
+  known.assign(rows.size(), false);
+  for (size_t i = 0; i < rows.size(); ++i) known[i] = match[i] != kNew;
+  return Status::Ok;
+}
+
 Status Vault::importPreparedLocked(backup::Entries& incoming, backup::Passkeys& pk,
                                     bool replace, size_t* added, size_t* updated,
                                     PasskeyRestore* passkeys) {
@@ -1195,71 +1387,45 @@ Status Vault::importPreparedLocked(backup::Entries& incoming, backup::Passkeys& 
     for (auto& e : incoming) wipe(e);
     return s;
   }
-  std::vector<Identity> index;  // merge view: existing entries + those this import adds
-  std::unordered_map<uint32_t, size_t> byId;
-  std::unordered_map<std::string, size_t> byAccount;
+  std::unordered_set<uint32_t> ids;  // in the vault or given to an entry this import adds
   auto cleanup = [&] {
     for (auto& e : incoming) wipe(e);
-    for (auto& x : index) wipe(x.title), wipe(x.username), wipe(x.url);
   };
 
   // 2. Plan ids so the final count is known before anything is written.
-  auto taken = [&](uint32_t id) { return byId.find(id) != byId.end(); };
+  auto taken = [&](uint32_t id) { return ids.find(id) != ids.end() || (!replace && inDamagedFile(id)); };
   auto freshId = [&](uint32_t& id) {
-    for (int tries = 0; tries < 32; ++tries) {
+    for (int tries = 0; tries < kIdTries; ++tries) {
       if (!p_.crypto.random(reinterpret_cast<uint8_t*>(&id), sizeof id)) return false;
       if (id != 0 && !taken(id)) return true;
     }
     return false;
   };
   size_t nAdded = 0, nUpdated = 0;
+  std::vector<size_t> match(incoming.size(), kNew);  // the slot each incoming entry is, if it is here
   if (!replace) {
-    index.reserve(slots_.size() + incoming.size());
-    byId.reserve(slots_.size() + incoming.size());
-    byAccount.reserve(slots_.size() + incoming.size());
-    for (const auto& slot : slots_) {
-      Entry e;
-      if (!codec::decode(slot.plain.data(), slot.plain.size(), e)) {
-        wipe(e);
-        cleanup();
-        return Status::Corrupt;
-      }
-      index.push_back(Identity{e.id, e.title, e.username, e.url});
-      byId.emplace(e.id, index.size() - 1);
-      byAccount.emplace(identityKey(e.title, e.username, e.url), index.size() - 1);
-      wipe(e);
+    ids.reserve(slots_.size() + incoming.size());
+    for (const Slot& slot : slots_) ids.insert(slot.id);
+    if (Status s = matchLocked(incoming.data(), incoming.size(), match); s != Status::Ok) {
+      cleanup();
+      return s;
     }
   }
-  for (auto& e : incoming) {
-    Identity* match = nullptr;
-    if (!replace) {
-      const std::string account = identityKey(e.title, e.username, e.url);
-      // An id alone is not enough: another vault may have used it for a different account.
-      const auto idIt = byId.find(e.id);
-      if (e.id != 0 && idIt != byId.end()) {
-        Identity& candidate = index[idIt->second];
-        if (candidate.title == e.title && candidate.username == e.username && candidate.url == e.url)
-          match = &candidate;
-      }
-      if (!match) {
-        const auto accountIt = byAccount.find(account);
-        if (accountIt != byAccount.end()) match = &index[accountIt->second];
-      }
-    }
-    if (match) {
-      e.id = match->id;
+  for (size_t i = 0; i < incoming.size(); ++i) {
+    Entry& e = incoming[i];
+    if (match[i] != kNew) {
+      e.id = slots_[match[i]].id;
       continue;
     }
+    // Another vault may have used the id for a different account.
     if ((e.id == 0 || taken(e.id)) && !freshId(e.id)) {
       cleanup();
-      return Status::StorageError;
+      return damaged_.empty() ? Status::StorageError : Status::Corrupt;
     }
-    index.push_back(Identity{e.id, e.title, e.username, e.url});
-    byId.emplace(e.id, index.size() - 1);
-    byAccount.emplace(identityKey(e.title, e.username, e.url), index.size() - 1);
+    ids.insert(e.id);
     ++nAdded;
   }
-  if ((replace ? 0 : slots_.size()) + nAdded > maxEntries()) {
+  if ((replace ? 0 : slots_.size() + damagedPlaces()) + nAdded > maxEntries()) {
     cleanup();
     return Status::Full;
   }
@@ -1318,33 +1484,23 @@ Status Vault::importPreparedLocked(backup::Entries& incoming, backup::Passkeys& 
     SecureBuf plain;
   };
   std::vector<Write> writes;
-  writes.reserve(incoming.size());  // `current` below points into it
-  std::unordered_map<uint32_t, size_t> planned;  // id → index in writes
+  writes.reserve(incoming.size());
   Status s = Status::Ok;
-  for (auto& e : incoming) {
-    if (s != Status::Ok) break;
-    // What the vault holds for this id at this point of the import: an earlier
-    // duplicate in the same backup may already have replaced the stored copy.
-    const auto p = planned.find(e.id);
-    const Slot* slot = find(e.id);
-    const SecureBuf* current = p != planned.end() ? &writes[p->second].plain : slot ? &slot->plain : nullptr;
-    auto planWrite = [&](const Entry& rec) {
-      SecureBuf plain;
-      if (!codec::encode(rec, plain)) return Status::Full;  // out of RAM for plaintext
-      if (p != planned.end()) {
-        writes[p->second].plain = std::move(plain);
-      } else {
-        planned.emplace(rec.id, writes.size());
-        writes.push_back(Write{rec.id, std::move(plain)});
-      }
-      return Status::Ok;
-    };
-    if (!current) {
+  auto planWrite = [&writes](const Entry& rec) {
+    SecureBuf plain;
+    if (!codec::encode(rec, plain)) return Status::Full;  // out of RAM for plaintext
+    writes.push_back(Write{rec.id, std::move(plain)});
+    return Status::Ok;
+  };
+  for (size_t i = 0; i < incoming.size() && s == Status::Ok; ++i) {
+    Entry& e = incoming[i];
+    if (match[i] == kNew) {
       s = planWrite(e);
       continue;
     }
+    const SecureBuf& current = slots_[match[i]].plain;
     Entry old;
-    if (!codec::decode(current->data(), current->size(), old)) {
+    if (!codec::decode(current.data(), current.size(), old)) {
       s = Status::Corrupt;
     } else if (old.updated >= e.updated) {
       wipe(old);
@@ -1419,34 +1575,38 @@ Status Vault::factoryReset() {
   meta_ = Meta{};
   // format() destroys the whole partition (old ciphertext and wrapped keys
   // included), which also recovers a filesystem that no longer mounts.
-  if (onTail_) {
-    // Both regions. A power cut part-way leaves either the old vault (the
-    // first step makes init redo the partition's erase) or a tail without
-    // vault.home beside the tombstone: Corrupt, and another reset finishes.
-    const std::string floor = opt_.firmware.empty() ? floor_ : opt_.firmware;
-    (void)p_.tail->remove(kOldErasedPath);  // may not even mount; the formats decide
-    if (!p_.storage.format() ||
-        writeAtomic(p_.storage, kMetaPath, kTombstone, sizeof kTombstone) != Status::Ok ||
-        !p_.tail->format())
-      return Status::StorageError;
-    const std::vector<uint8_t> home = homeFile(floor);
-    const uint8_t erased = 1;
-    if (writeAtomic(*p_.tail, kHomePath, home.data(), home.size()) != Status::Ok ||
-        writeAtomic(*p_.tail, kOldErasedPath, &erased, 1) != Status::Ok)
-      return Status::StorageError;
-    fs_ = p_.tail;
-    buckets_ = true;
-    floor_ = floor;
-  } else {
-    if (!fs_->format()) return Status::StorageError;
+  if (!onTail_ && fs_->format()) {
     if (buckets_) {  // a single filesystem in layout 2 (host tests, the bench) keeps it
       const std::vector<uint8_t> home = homeFile(floor_);
       if (writeAtomic(kHomePath, home.data(), home.size()) != Status::Ok) return Status::StorageError;
     }
+    // A tail that did not mount could hold a vault that would be back one day.
+    if (p_.tail && !tailUp_ && !p_.tail->format()) return Status::StorageError;
+  } else if (p_.tail) {  // the vault is there, or the partition is beyond use
+    // Both regions. A power cut part-way leaves either the old vault (the
+    // first step makes init redo the partition's erase) or a tail without
+    // vault.home beside a retired partition: Corrupt, and another reset finishes.
+    const std::string floor = opt_.firmware.empty() ? floor_ : opt_.firmware;
+    (void)p_.tail->remove(kOldErasedPath);  // may not even mount; the formats decide
+    bool erased = false;
+    if (Status s = retirePartition(erased); s != Status::Ok) return s;
+    if (!p_.tail->format()) return Status::StorageError;
+    const std::vector<uint8_t> home = homeFile(floor);
+    const uint8_t done = 1;
+    if (writeAtomic(*p_.tail, kHomePath, home.data(), home.size()) != Status::Ok) return Status::StorageError;
+    // The vault is gone and a new one can be made, but not all of it was erased: the
+    // partition kept its old, encrypted copy. Reported; every boot tries it again.
+    if (!erased || writeAtomic(*p_.tail, kOldErasedPath, &done, 1) != Status::Ok) return Status::StorageError;
+    fs_ = p_.tail;
+    onTail_ = buckets_ = true;
+    floor_ = floor;
+  } else {
+    return Status::StorageError;
   }
-  if (!p_.counter.store(0)) return Status::StorageError;
-  failures_ = 0;
-  lockedUntilMs_ = 0;
+  if (!storeNoFailures()) return Status::StorageError;
+  (void)p_.counter.storeDamaged(false);  // if not, the move waits for the next unlock
+  failures_ = trustedFailures_ = 0;
+  lockedUntilMs_ = trustedLockedUntilMs_ = 0;
   ready_ = true;
   return Status::Ok;
 }
@@ -1459,7 +1619,11 @@ Status Vault::selectHome() {
   buckets_ = false;
   floor_.clear();
   std::vector<uint8_t> b;
+  bool moved = false;
   if (!p_.tail) {
+    // A 16 MB board whose tail could not be opened this time: not the stale copy.
+    if (!p_.counter.loadMoved(moved)) return Status::StorageError;
+    if (moved) return Status::Corrupt;
     // One filesystem: its vault.home alone says the layout (host tests and the
     // bench use layout 2 this way; on a device only the tail has one).
     if (!fs_->mount()) return Status::StorageError;
@@ -1478,15 +1642,19 @@ Status Vault::selectHome() {
   // cut short) and only another factory reset goes on, never a guess.
   const bool tailUp = tailUp_ = p_.tail->mount();
   const Storage::Read home = tailUp ? p_.tail->read(kHomePath, b) : Storage::Read::NotFound;
-  if (home == Storage::Read::Error) return Status::StorageError;
+  if (home == Storage::Read::Error) {
+    onTail_ = true;  // it is there, only unreadable now: a factory reset must erase it
+    return Status::StorageError;
+  }
   if (home == Storage::Read::Ok) {
     fs_ = p_.tail;
     onTail_ = buckets_ = true;
     if (!parseHome(b, floor_)) return Status::Corrupt;
     return finishMoveOut();
   }
-  if (!p_.storage.mount()) return Status::StorageError;
-  if (p_.storage.read(kMetaPath, b) == Storage::Read::Ok && isTombstone(b)) {
+  if (!p_.counter.loadMoved(moved)) return Status::StorageError;
+  if (!moved && !p_.storage.mount()) return Status::StorageError;
+  if (moved || (p_.storage.read(kMetaPath, b) == Storage::Read::Ok && isTombstone(b))) {
     fs_ = p_.tail;
     onTail_ = buckets_ = true;
     return Status::Corrupt;
@@ -1494,12 +1662,22 @@ Status Vault::selectHome() {
   return Status::Ok;
 }
 
+// The tombstone goes first (one atomic rename), then every sector is erased:
+// the DEK never changes, so stale ciphertext would still open entries deleted
+// since. A partition that takes no more writes must not keep the moved vault
+// shut, but it still holds a copy that looks like the vault: then the mark in
+// NVS tells them apart. Only if neither can be written is it an error.
+Status Vault::retirePartition(bool& erased) {
+  auto tombstone = [this] { return writeAtomic(p_.storage, kMetaPath, kTombstone, sizeof kTombstone) == Status::Ok; };
+  if (p_.storage.mount()) (void)tombstone();
+  erased = p_.storage.format() && tombstone();
+  return erased || p_.counter.storeMoved() ? Status::Ok : Status::StorageError;
+}
+
 // Redone at every init until old.erased exists, so a power cut anywhere in it
-// is finished at the next boot. The tombstone goes first (one atomic rename),
-// then every sector is erased: the DEK never changes, so stale ciphertext
-// would still open entries deleted since. Nothing writes to the vault on the
-// tail before this has run, so an unmountable tail beside an intact old
-// vault can only be a moment after the commit, while both were identical.
+// is finished at the next boot. Nothing writes to the vault on the tail before
+// this has run, so an unmountable tail beside an unmarked old vault can only
+// be a moment after the commit, while both were identical.
 Status Vault::finishMoveOut() {
   std::vector<uint8_t> b;
   switch (p_.tail->read(kOldErasedPath, b)) {
@@ -1507,13 +1685,11 @@ Status Vault::finishMoveOut() {
     case Storage::Read::Error: return Status::StorageError;
     case Storage::Read::NotFound: break;
   }
-  if (p_.storage.mount() &&
-      writeAtomic(p_.storage, kMetaPath, kTombstone, sizeof kTombstone) != Status::Ok)
-    return Status::StorageError;
-  if (!p_.storage.format()) return Status::StorageError;
-  if (Status s = writeAtomic(p_.storage, kMetaPath, kTombstone, sizeof kTombstone); s != Status::Ok) return s;
-  const uint8_t erased = 1;
-  return writeAtomic(*p_.tail, kOldErasedPath, &erased, 1);
+  bool erased = false;
+  if (Status s = retirePartition(erased); s != Status::Ok) return s;
+  const uint8_t done = 1;
+  if (erased) (void)writeAtomic(*p_.tail, kOldErasedPath, &done, 1);  // if not, the next boot does it again
+  return Status::Ok;
 }
 
 std::string Vault::movedBy() {
@@ -1531,6 +1707,11 @@ Status Vault::migrate(const std::function<void()>& tick) {
   // Nothing worth moving, and a tail that did not mount could be the real
   // vault failing to mount once: formatting it would be the end of it.
   if (!initialized_ && !tailUp_) return Status::StorageError;
+  // A damaged account stays alone in its file: in a bucket it would take its
+  // neighbours' writes away. What an unlock has found, since there is no key here.
+  bool damaged = false;
+  if (!p_.counter.loadDamaged(damaged)) return Status::StorageError;
+  if (damaged) return Status::Corrupt;
   Storage& from = p_.storage;
   Storage& to = *p_.tail;
   auto yield = [&tick] {
@@ -1604,6 +1785,10 @@ Status Vault::migrate(const std::function<void()>& tick) {
     for (uint32_t id : ids[k]) {
       records.push_back(bucket::Record{id, {}});
       if (from.read(entryPath(id), records.back().sealed) != Storage::Read::Ok) return Status::StorageError;
+      if (!wellFormed(records.back().sealed)) {  // seen without the key; the next boot need not start
+        (void)p_.counter.storeDamaged(true);
+        return Status::Corrupt;
+      }
       yield();
     }
     bytes = bucket::encode(records);

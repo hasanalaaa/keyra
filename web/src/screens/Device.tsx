@@ -176,6 +176,17 @@ export function Device({ sub, onA2hs }: { sub: string | null; onA2hs: () => void
             {d?.device.model}
           </span>
         </div>
+        {d?.device.tempC !== undefined && (
+          <div class="row has-icon">
+            <span class="row-glyph">
+              <Icon name="thermometer" size={18} />
+            </span>
+            <span class="row-label">{t('chipTemp')}</span>
+            <span class="row-value" dir="ltr">
+              {d.device.tempC} °C
+            </span>
+          </div>
+        )}
       </Section>
       <div class="card group danger-group">
         <NavRow icon="trash-2" label={t('eraseRow')} danger onClick={() => go('/device/erase')} />
@@ -195,7 +206,8 @@ export function Device({ sub, onA2hs }: { sub: string | null; onA2hs: () => void
       {sub === 'apps' && <TokensSheet onClose={close} />}
       {sub === 'tags' && <TagsSheet onClose={close} />}
       {sub === 'update' && <UpdateSheet onClose={close} />}
-      {sub === 'pair' && <PairSheet name={d?.device.name ?? 'Keyra'} before={bonds.map((b) => b.addr)} onClose={close} />}
+      {/* Needs the devices known before: without them an old one would be announced as just paired. */}
+      {sub === 'pair' && app.ble && <PairSheet name={d?.device.name ?? 'Keyra'} before={bonds.map((b) => b.addr)} onClose={close} />}
       {(sub === 'layout-usb' || sub === 'layout-ble') && s && kb && (
         <LayoutSheet
           output={sub === 'layout-usb' ? 'usb' : 'ble'}
@@ -308,13 +320,14 @@ function WifiSheet({ ssid, onClose }: { ssid: string; onClose: () => void }) {
   );
 }
 
-function EraseFlow({ onClose }: { onClose: () => void }) {
+export function EraseFlow({ onClose }: { onClose: () => void }) {
   const presence = usePresence('factory_reset', { doneOnDisconnect: true });
   const [asked, setAsked] = useState(true);
   useEffect(() => {
     const k = presence.phase.kind;
     if (k === 'done') {
       go('/welcome');
+      onClose();
     } else if (k === 'failed') {
       toast(t('genericError'), 'error');
       onClose();

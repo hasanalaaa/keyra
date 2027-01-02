@@ -310,6 +310,46 @@ void residentCredentials() {
   CHECK(r.call(ctap::kGetNextAssertion, {}, v) == ctap::kNotAllowed);
 }
 
+// What a program on the computer learns with no press at all: about credentials
+// it names, that they are here and the user handle CTAP wants with a passkey.
+// Never which passkeys there are.
+void silentRequestsListNothing() {
+  Rig r;
+  AuthData a1, a2;
+  MakeOpts o;
+  o.rk = true;
+  CHECK(make(r, cdh(1), o, a1));
+  o.uid = {9, 9};
+  CHECK(make(r, cdh(1), o, a2));
+  r.user.presenceCalls = 0;
+  Value v;
+  const uint8_t next = ctap::kGetNextAssertion;
+  CHECK(r.call(ctap::kGetAssertion, getReq("example.com", cdh(5), {}, 0), v) == ctap::kUnsupportedOption);
+  CHECK(!v.find(1) && !v.find(4) && !v.find(5));
+  CHECK(r.auth.cbor(&next, 1, r.user, 0, r.cid) == Bytes{ctap::kNotAllowed});
+  cbor::Writer empty;  // an empty list is no list
+  empty.map(4);
+  empty.uint(1), empty.text("example.com");
+  empty.uint(2), empty.bytes(cdh(5));
+  empty.uint(3), empty.array(0);
+  empty.uint(5), empty.map(1), empty.text("up"), empty.boolean(false);
+  CHECK(r.call(ctap::kGetAssertion, empty.out, v) == ctap::kUnsupportedOption);
+  // The same answer whether the site has passkeys or not.
+  CHECK(r.call(ctap::kGetAssertion, getReq("nobody.example", cdh(5), {}, 0), v) == ctap::kUnsupportedOption);
+
+  // Pre-flight of a list (Chromium, WebKit): found among others, one answer, no names, no count.
+  CHECK(r.call(ctap::kGetAssertion, getReq("example.com", cdh(5), {Bytes(62, 0), a1.credId, a2.credId}, 0), v) ==
+        ctap::kOk);
+  CHECK(v.find(1) && v.find(1)->find("id")->str == a1.credId && !v.find(5));
+  const Value* u = v.find(4);
+  CHECK(u && u->find("id")->str == Bytes({1, 2, 3, 4}) && !u->find("name") && !u->find("displayName"));
+  CHECK(r.auth.cbor(&next, 1, r.user, 0, r.cid) == Bytes{ctap::kNotAllowed});
+  CHECK(r.user.presenceCalls == 0 && r.counter.value == 2);
+  // With the press everything is as before.
+  CHECK(r.call(ctap::kGetAssertion, getReq("example.com", cdh(5), {}, 1), v) == ctap::kOk);
+  CHECK(v.find(5) && v.find(5)->u == 2 && r.user.presenceCalls == 1);
+}
+
 // docs/FIDO.md: no signature while the vault is locked — also not from keys
 // unwrapped before a lock, and no GetNextAssertion on another channel.
 void noSignatureAfterLock() {
@@ -682,6 +722,7 @@ int main() {
   roundTripAllowList();
   excludeList();
   residentCredentials();
+  silentRequestsListNothing();
   noSignatureAfterLock();
   failedRegistrationKeepsTheOldPasskey();
   storeFull();

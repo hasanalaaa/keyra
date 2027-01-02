@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { PNG } from 'pngjs';
 import { migrationUri, qrPng } from '../e2e/fixtures.mjs';
-import { base32Encode, parseMigration, parseOtpauth, parseQrText, toOtpauth } from '../src/lib/qrImport';
+import { base32Encode, parseMigration, parseOtpauth, parseQrText, toOtpauth, type OtpAccount } from '../src/lib/qrImport';
 import { decodeRgba } from '../src/lib/qrScan';
+import { planQr } from '../src/screens/Import';
+import type { EntrySummary } from '../src/lib/types';
 import { normalizeTotp } from '../src/lib/totp';
 
 const KEY = 'JBSWY3DPEHPK3PXP'; // "Hello!\xDE\xAD\xBE\xEF"
@@ -138,5 +140,22 @@ describe('decoding a QR picture', () => {
   it('returns null when the picture has no QR', async () => {
     const blank = new Uint8ClampedArray(200 * 200 * 4).fill(255);
     expect(await decodeRgba(blank, 200, 200)).toBeNull();
+  });
+});
+
+describe('planQr (adding codes to existing accounts)', () => {
+  const acc = (issuer: string, account: string, secret = KEY): OtpAccount => ({ issuer, account, secret, algorithm: 'SHA1', digits: 6, period: 30 });
+  const entry = (id: number, title: string, username: string) => ({ id, title, url: '', username, favorite: false, hasPassword: true, hasTotp: false }) as unknown as EntrySummary;
+
+  it('never gives one account two codes: the second would replace the first', () => {
+    const plan = planQr([acc('GitHub', 'me', KEY), acc('GitHub', 'me', 'GEZDGNBVGY3TQOJQ')], [entry(1, 'GitHub', 'me')], 'attach');
+    expect(plan.map((i) => [i.kind, i.target?.id])).toEqual([['attach', 1], ['new', undefined]]);
+  });
+
+  it('does not guess between accounts of the same name when the QR names no user', () => {
+    const entries = [entry(1, 'GitHub', 'work'), entry(2, 'GitHub', 'home')];
+    expect(planQr([acc('GitHub', '')], entries, 'attach')[0].kind).toBe('new');
+    expect(planQr([acc('GitHub', 'home')], entries, 'attach')[0].target?.id).toBe(2);
+    expect(planQr([acc('GitHub', '')], [entries[0]], 'attach')[0].target?.id).toBe(1);
   });
 });

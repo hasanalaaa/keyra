@@ -252,6 +252,10 @@ void hosts() {
   CHECK(!isOwnHost("192.168.1.42"));
   CHECK(!isOwnHost("192.168.1.43", "192.168.1.42"));
   CHECK(!isOwnHost("192.168.1.4", "192.168.1.42"));
+  // The AP moved because the home network uses 192.168.4.x (SPEC §8.2): the old
+  // address is somebody else's now, usually the home router's.
+  CHECK(isOwnHost("192.168.74.1", "192.168.4.77", "192.168.74.1"));
+  CHECK(!isOwnHost("192.168.4.1", "192.168.4.77", "192.168.74.1"));
 }
 
 void origins() {
@@ -268,6 +272,10 @@ void origins() {
   CHECK(isAllowedOrigin("http://192.168.1.42", true, "192.168.1.42"));
   CHECK(!isAllowedOrigin("http://192.168.1.42", true));
   CHECK(!isAllowedOrigin("http://192.168.1.99", true, "192.168.1.42"));
+  CHECK(isAllowedOrigin("http://192.168.74.1", true, "192.168.4.77", "192.168.74.1"));
+  CHECK(!isAllowedOrigin("http://192.168.4.1", true, "192.168.4.77", "192.168.74.1"));
+  CHECK(!isAllowedOriginFor(Route::Unlock, "http://192.168.4.1", true, "192.168.4.77", "192.168.74.1"));
+  CHECK(isAllowedOriginFor(Route::Unlock, "http://192.168.74.1", true, "192.168.4.77", "192.168.74.1"));
 }
 
 // SPEC §9.4: a browser extension may call /api/agent/… (bearer token) but never

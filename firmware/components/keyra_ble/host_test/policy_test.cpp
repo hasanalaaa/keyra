@@ -108,6 +108,47 @@ void pairingGate() {
   CHECK(mayConnect(true, true, false));
 }
 
+// A bonded host asking for new keys: it has to be recognised first.
+void repairingNeedsProof() {
+  // iOS renews its keys after every reconnection, with the old ones in use: no window needed.
+  CHECK(mayReplaceBond(false, Proof::OldKeys, false));
+  CHECK(mayReplaceBond(true, Proof::OldKeys, false));
+  // The host forgot Keyra and pairs again: in the window, recognised by its private address.
+  CHECK(mayReplaceBond(true, Proof::PrivateAddress, false));
+  CHECK(!mayReplaceBond(false, Proof::PrivateAddress, false));
+  // Anyone can send from a bonded host's plain address, open window or not.
+  CHECK(!mayReplaceBond(true, Proof::None, false));
+  CHECK(!mayReplaceBond(false, Proof::None, false));
+  // The old keys of one host are kept until it is done; a second one waits.
+  CHECK(!mayReplaceBond(true, Proof::OldKeys, true));
+  CHECK(!mayReplaceBond(true, Proof::PrivateAddress, true));
+}
+
+// The identity a host names at the end of pairing decides whose bond is written.
+void pairingCannotTakeAnotherHostsBond() {
+  const Addr phone = {0x5E, 0x11, 0x22, 0x33, 0x44, 0x55};
+  const peers::Key ipad{0, kIpad}, mac{0, kMac};
+  const std::vector<peers::Key> bonds = {ipad, mac};
+
+  CHECK(mayTakeIdentity({0, phone}, bonds, std::nullopt));  // a new host as itself
+  CHECK(mayTakeIdentity({1, phone}, {}, std::nullopt));
+  CHECK(!mayTakeIdentity(ipad, bonds, std::nullopt));       // a new host posing as the iPad
+  CHECK(!mayTakeIdentity(mac, bonds, std::nullopt));
+  // The same address with the other type would share the iPad's name as a target.
+  CHECK(!mayTakeIdentity({1, kIpad}, bonds, std::nullopt));
+  // Not identities: any-host in NimBLE's store, and types no radio list takes.
+  CHECK(!mayTakeIdentity({0, Addr{}}, bonds, std::nullopt));
+  CHECK(!mayTakeIdentity({1, Addr{}}, {}, std::nullopt));
+  CHECK(!mayTakeIdentity({2, phone}, bonds, std::nullopt));
+
+  // A host renewing its keys replaces its own bond and nobody else's, and does
+  // not turn into a new host without a press.
+  CHECK(mayTakeIdentity(ipad, bonds, ipad));
+  CHECK(!mayTakeIdentity(mac, bonds, ipad));
+  CHECK(!mayTakeIdentity({0, phone}, bonds, ipad));
+  CHECK(!mayTakeIdentity({1, kIpad}, bonds, ipad));
+}
+
 void window() {
   Window w;
   CHECK(!w.active(0));
@@ -177,6 +218,8 @@ int main() {
   guestSlot();
   onDemandLifecycle();
   pairingGate();
+  repairingNeedsProof();
+  pairingCannotTakeAnotherHostsBond();
   window();
   names();
   addresses();

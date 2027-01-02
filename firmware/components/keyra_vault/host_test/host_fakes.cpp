@@ -19,6 +19,7 @@ bool MemStorage::step() {
     return false;
   }
   if (crash > 0) --crash;
+  if (readOnly) return false;
   if (failAfter == 0) {
     failAfter = -1;
     return false;
@@ -34,7 +35,7 @@ bool MemStorage::step() {
 }
 
 Storage::Read MemStorage::read(const std::string& path, std::vector<uint8_t>& out) {
-  if (off()) return Read::Error;
+  if (off() || (!failRead.empty() && path == failRead)) return Read::Error;
   auto it = files.find(path);
   if (it == files.end()) return Read::NotFound;
   out = it->second;
@@ -81,6 +82,7 @@ bool MemStorage::list(const std::string& dir, std::vector<std::string>& names) {
 bool MemStorage::format() {
   if (!step()) return false;
   files.clear();
+  mountOk = true;  // as on the device: a fresh filesystem, whatever was there
   return true;
 }
 

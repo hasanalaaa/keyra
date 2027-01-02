@@ -67,6 +67,7 @@ export function Vault({ route }: { route: Route }) {
 
   const selected = route.name === 'account' || route.name === 'edit' ? route.id : null;
   const pending = app.device?.pending;
+  const asked = app.device?.presence; // an app's token waits for the press: say which one (SPEC §17)
   const showPill = pending && pending.what !== 'test' && !(route.name === 'account' && route.id === pending.id);
 
   return (
@@ -121,6 +122,14 @@ export function Vault({ route }: { route: Route }) {
           </span>
         </button>
       )}
+      {asked?.by && (
+        <div class="ready-pill glass" role="status">
+          <span class="pill-dot" aria-hidden="true" />
+          <span class="pill-text">
+            <bdi>{asked.by}</bdi> · {t(asked.op === 'ble_pair' ? 'pressToPair' : 'pressToSave')}
+          </span>
+        </div>
+      )}
       {route.name === 'edit' && <EditAccount key={`e${route.id}`} id={route.id} />}
       {route.name === 'new' && <EditAccount key="new" />}
       {route.name === 'import' && <ImportSheet />}
@@ -170,7 +179,7 @@ function AccountSheet({ id, onClose }: { id: number; onClose: () => void }) {
   const title = app.entries?.find((e) => e.id === id)?.title ?? '';
   return (
     <Sheet title={title} hideTitle onClose={onClose} size="md">
-      <AccountView id={id} mode="sheet" />
+      <AccountView key={id} id={id} mode="sheet" />
     </Sheet>
   );
 }
@@ -227,7 +236,8 @@ function ListPane({ selected, desktop, onA2hs }: { selected: number | null; desk
     [entries],
   );
   const groups = useMemo(() => groupByLetter(entries ?? [], app.lang), [entries, app.lang]);
-  const flat = results ?? [...favorites, ...recent, ...groups.flatMap((g) => g.items)];
+  // Each account once: a favourite is listed again under its letter, and ↑/↓ would jump back to its first copy.
+  const flat = results ?? [...new Set([...favorites, ...recent, ...groups.flatMap((g) => g.items)])];
 
   // Keyboard: "/" focuses search, ↑/↓ move the selection, Enter opens, "n" adds.
   useEffect(() => {
@@ -294,6 +304,22 @@ function ListPane({ selected, desktop, onA2hs }: { selected: number | null; desk
         </label>
       </div>
       <div class="list" id="accounts">
+        {app.damaged && (
+          <div class="backup-reminder">
+            <Notice
+              tone="err"
+              action={
+                <span class="reminder-actions">
+                  <Button size="sm" variant="tinted" onClick={() => go('/restore')}>
+                    {t('restore')}
+                  </Button>
+                </span>
+              }
+            >
+              {app.damaged.accounts === undefined ? t('damagedSome') : t('damagedKnown', { c: accountCount(app.damaged.accounts) })} {t('damagedAdvice')}
+            </Notice>
+          </div>
+        )}
         {!entries ? (
           skeleton && <Skeleton />
         ) : results ? (

@@ -69,19 +69,26 @@
 //              by a move (the commit) and kept by setup and factory reset.
 //   old.erased the "vault" partition was erased and tombstoned after the move.
 // After a move the "vault" partition holds only a tombstone meta.bin
-// ("KYR1" | u8 0x7f | "moved"), which every firmware reads as Corrupt.
+// ("KYR1" | u8 0x7f | "moved"), which every firmware reads as Corrupt. A
+// partition that takes no more writes keeps its stale copy; the NVS mark "moved"
+// (platform.hpp) then says that it is not the vault.
 //
 // Unlock throttling: the failure counter is persisted before the KDF runs, so
 // pulling power mid-attempt still counts it. Delay after n consecutive failures
 // is 0 for n ≤ 4, then 2^(n-4) s, capped at 900 s. The device has no RTC, so the
 // window is measured on the monotonic clock; after a reboot the full delay for
 // the stored count applies again from boot (a reboot can never shorten it).
+// Attempts from a browser the owner trusted (`trusted`) have a count and a delay
+// of their own on the same schedule: a stranger's guesses never delay them, and
+// theirs are limited all the same. A right passphrase from either ends both
+// counts; from a trusted one it leaves the strangers' running delay alone.
 #pragma once
 
 #include <array>
 #include <atomic>
 #include <functional>
 #include <mutex>
+#include <set>
 #include <vector>
 
 #include "backup_format.hpp"
@@ -132,7 +139,7 @@ class Vault {
   // Bumped on every unlock: a session from an earlier unlock never comes back.
   uint32_t generation() const { return generation_; }
   Status setup(const std::string& passphrase);
-  Status unlock(const std::string& passphrase, uint32_t* retryAfterMs);
+  Status unlock(const std::string& passphrase, uint32_t* retryAfterMs, bool trusted = false);
   void lock();
   Status list(std::vector<Entry>& out);
   Status forEach(const std::function<bool(const Entry&)>& fn);
@@ -140,17 +147,22 @@ class Vault {
   Status put(Entry& e);
   Status remove(uint32_t id);
   Status touch(uint32_t id, int64_t now, bool password, bool* burned);
-  Status changePassphrase(const std::string& cur, const std::string& next, uint32_t* retryAfterMs = nullptr);
+  Damage damage();
+  Status checkChange(uint32_t id, bool remove);
+  Status findKnown(const std::vector<Entry>& rows, std::vector<bool>& known);
+  Status changePassphrase(const std::string& cur, const std::string& next, uint32_t* retryAfterMs = nullptr,
+                          bool trusted = false);
   Status createRecovery(int64_t now, RecoveryKey& out);
   Status removeRecovery();
   RecoveryInfo recoveryInfo();
-  Status recover(const RecoveryKey& key, const std::string& next, uint32_t* retryAfterMs);
+  Status recover(const RecoveryKey& key, const std::string& next, uint32_t* retryAfterMs, bool trusted = false);
   Status checkRecovery(const RecoveryKey& key, uint32_t* retryAfterMs);
   Status exportBackup(const std::string& backupPass, std::string& outJson, bool passkeys = false,
-                      uint32_t counter = 0);
+                      uint32_t counter = 0, bool partial = false);
   Status exportBackupStream(const std::string& backupPass,
                             const std::function<bool(const char*, size_t)>& sink,
-                            bool passkeys = false, uint32_t counter = 0);
+                            bool passkeys = false, uint32_t counter = 0, bool partial = false);
+  Status checkExport(bool passkeys, bool partial);
   Status importBackup(const std::string& backupPass, const std::string& json, bool replace,
                       size_t* added, size_t* updated, PasskeyRestore* passkeys = nullptr);
   Status prepareBackupStream(const std::string& backupPass, const BackupSource& source, BackupImport& out);
@@ -230,7 +242,8 @@ class Vault {
 
   Status ready() const;  // init succeeded and storage is usable
   Status selectHome();   // init: which filesystem holds the vault, and its layout
-  Status finishMoveOut();  // after a move: tombstone and erase the partition (redo-able)
+  Status finishMoveOut();  // after a move: retire the partition (redo-able)
+  Status retirePartition(bool& erased);  // so that it never passes for the vault again
   // One small record sealed with the DEK (activity log, tokens); an empty write removes it.
   Status sealedRead(const char* path, const char* aad, std::vector<uint8_t>& out);
   Status sealedWrite(const char* path, const char* aad, size_t max, const std::vector<uint8_t>& data);
@@ -254,6 +267,10 @@ class Vault {
   // Decrypt, parse and validate a backup into `out`; touches nothing.
   Status readBackup(const std::string& backupPass, const std::string& json, backup::Entries& out,
                     backup::Passkeys& passkeys);
+  // match[i]: the slot that theirs[i] is; left at SIZE_MAX when it is not here, and alone when already set.
+  Status matchLocked(const Entry* theirs, size_t n, std::vector<size_t>& match);
+  // Gathers the passkeys section and refuses what must not become a backup.
+  Status prepareExport(bool passkeys, uint32_t counter, bool partial, backup::Passkeys& pk);
   Status importPreparedLocked(backup::Entries& incoming, backup::Passkeys& pk, bool replace,
                               size_t* added, size_t* updated, PasskeyRestore* passkeys);
   uint32_t calibrateIterations();
@@ -262,12 +279,19 @@ class Vault {
   Status recoveryKek(const RecoveryKey& key, const uint8_t salt[16], Key& out);
   // Rate limit + counter + unwrap. `open` derives a KEK and opens one wrap into
   // dek (Ok, WrongPassphrase or an error). Ok → dek holds the key.
-  Status attempt(const std::function<Status(Key& dek)>& open, Key& dek, uint32_t* retryAfterMs);
-  Status attempt(const std::string& pass, Key& dek, uint32_t* retryAfterMs);
-  Status attempt(const RecoveryKey& key, Key& dek, uint32_t* retryAfterMs);
+  Status attempt(const std::function<Status(Key& dek)>& open, Key& dek, uint32_t* retryAfterMs, bool trusted);
+  Status attempt(const std::string& pass, Key& dek, uint32_t* retryAfterMs, bool trusted);
+  Status attempt(const RecoveryKey& key, Key& dek, uint32_t* retryAfterMs, bool trusted);
+  bool storeNoFailures();  // both counters
   Status openWrap(const Key& kek, const uint8_t iv[12], const char* aad, const uint8_t wrapped[48], Key& dek);
   Status finishUnlock(Key& dek);  // dek → dek_, entries loaded, v1 meta migrated
-  Status loadEntries();
+  Status loadEntries();  // readEntries() and what its damage means
+  Status readEntries();  // every account into slots_, every file that does not open into damaged_
+  uint32_t fileOf(uint32_t id) const;  // what damaged_ calls the file of an account
+  bool inDamagedFile(uint32_t id) const;
+  size_t damagedPlaces() const;  // what the damaged accounts take of maxEntries()
+  void forgetDamage();
+  Status mayWrite(uint32_t id, bool remove) const;  // Corrupt when damage forbids it
   Status openEntry(uint32_t id, const std::vector<uint8_t>& sealed);  // → a new slot
   Status seal(uint32_t id, const SecureBuf& plain, std::vector<uint8_t>& out);
   Status persist(const std::string& path, uint32_t id, const SecureBuf& plain);
@@ -308,12 +332,17 @@ class Vault {
   Meta meta_;
   Key dek_{};
   std::vector<Slot, ZeroingAllocator<Slot>> slots_;
-  std::vector<Slot, ZeroingAllocator<Slot>> passkeys_;
+  std::vector<Slot, ZeroingAllocator<Slot>> passkeys_;  // an empty `plain`: a record that does not open
   bool passkeysLoaded_ = false;
+  // Entry files read whole that do not open, by id (layout 1) or bucket (layout 2).
+  // Nothing but a replace-restore or a reset writes, renames or removes them.
+  std::set<uint32_t> damaged_;
+  size_t damagedAccounts_ = 0;  // accounts in them known not to open
+  size_t uncounted_ = 0;        // buckets among them that do not say what they hold
   uint32_t revisions_ = 0;  // last Entry::revision handed out; never reset, so never reused
-  uint32_t failures_ = 0;
+  uint32_t failures_ = 0, trustedFailures_ = 0;
   std::atomic<uint32_t> failedBefore_{0};
-  uint64_t lockedUntilMs_ = 0;
+  uint64_t lockedUntilMs_ = 0, trustedLockedUntilMs_ = 0;
 };
 
 }  // namespace keyra::vault

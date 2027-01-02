@@ -67,19 +67,23 @@ bool isTagTap(Route r);
 // GET /t/<id>/<secret> and /t/<id>?p=…&m=…: the tap page (SPEC §18), which changes nothing.
 bool isTapPage(std::string_view path);
 
+// Keyra's own Wi-Fi address unless it had to move (net::apIp(), SPEC §8.2).
+inline constexpr std::string_view kDefaultApIp = "192.168.4.1";
 // Host header names that address the device itself (AP IP, mDNS name, or the
 // current home-network IP when joined; any port). Anything else is refused so a
 // DNS-rebinding page can't reach the API under a foreign name.
-bool isOwnHost(std::string_view host, std::string_view homeIp = {});
+bool isOwnHost(std::string_view host, std::string_view homeIp = {}, std::string_view apIp = kDefaultApIp);
 // Origin header of a state-changing request: absent, or this device over http.
 // Blocks cross-site form posts to the CSRF-exempt routes (setup/unlock/reset).
-bool isAllowedOrigin(std::string_view origin, bool present, std::string_view homeIp = {});
+bool isAllowedOrigin(std::string_view origin, bool present, std::string_view homeIp = {},
+                     std::string_view apIp = kDefaultApIp);
 // chrome-extension://…, moz-extension://… or safari-web-extension://… (SPEC §9.4).
 bool isExtensionOrigin(std::string_view origin);
 // The Origin rule for a state-changing request to `r`: isAllowedOrigin, and
 // for /api/agent/… (a bearer token, which a browser never attaches by itself)
 // also a browser extension. Session routes keep the stricter rule.
-bool isAllowedOriginFor(Route r, std::string_view origin, bool present, std::string_view homeIp = {});
+bool isAllowedOriginFor(Route r, std::string_view origin, bool present, std::string_view homeIp = {},
+                        std::string_view apIp = kDefaultApIp);
 
 struct Probe {
   const char* status;

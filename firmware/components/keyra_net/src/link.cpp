@@ -49,6 +49,7 @@ void Link::connected(int64_t now) {
   upSince_ = now;
   attempting_ = false;
   failures_ = 0;
+  ignoreNextDisconnect_ = false;  // the old link's event comes before this one or never
 }
 
 void Link::disconnected(int64_t now, bool refused) {

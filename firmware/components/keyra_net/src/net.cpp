@@ -43,10 +43,10 @@ constexpr int64_t kSyncFreshMs = 3LL * 60 * 60 * 1000;
 constexpr uint16_t kMaxScanRecords = 40;
 constexpr TickType_t kScanWait = pdMS_TO_TICKS(40000);  // > a join timeout + one scan
 
-enum class Ev : uint8_t { Wake, StaConnected, GotIp, Disconnected };
+enum class Ev : uint8_t { Wake, StaConnected, GotIp, LostIp, Disconnected };
 struct Msg {
   Ev ev = Ev::Wake;
-  uint32_t ip = 0;  // GotIp, host order
+  uint32_t ip = 0, mask = 0;  // GotIp, host order
   uint8_t channel = 0;
   uint16_t reason = 0;
   uint8_t bssid[6] = {};  // StaConnected
@@ -76,6 +76,8 @@ std::atomic<int64_t> g_syncedAt{0};
 bool g_started = false;
 QueueHandle_t g_q = nullptr;
 Link g_link;
+ApAddress g_apAddr;
+std::atomic<uint32_t> g_apIp{kApIp};  // g_apAddr.ip() for the other tasks
 Config g_ap;
 esp_netif_t* g_apNetif = nullptr;
 esp_netif_t* g_staNetif = nullptr;
@@ -169,7 +171,11 @@ void onEvent(void*, esp_event_base_t base, int32_t id, void* data) {
     m.reason = static_cast<const wifi_event_sta_disconnected_t*>(data)->reason;
   } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
     m.ev = Ev::GotIp;
-    m.ip = ntohl(static_cast<const ip_event_got_ip_t*>(data)->ip_info.ip.addr);
+    const auto& info = static_cast<const ip_event_got_ip_t*>(data)->ip_info;
+    m.ip = ntohl(info.ip.addr);
+    m.mask = ntohl(info.netmask.addr);
+  } else if (base == IP_EVENT && id == IP_EVENT_STA_LOST_IP) {
+    m.ev = Ev::LostIp;
   } else {
     return;
   }
@@ -198,6 +204,44 @@ void startSntpOnce() {
   g_sntp = true;  // lwIP keeps polling on its own from here, across reconnects
 }
 
+uint32_t dnsServer(esp_netif_dns_type_t which) {
+  esp_netif_dns_info_t dns = {};
+  if (esp_netif_get_dns_info(g_staNetif, which, &dns) != ESP_OK || dns.ip.type != ESP_IPADDR_TYPE_V4) return 0;
+  return ntohl(dns.ip.u_addr.ip4.addr);
+}
+
+// Moves Keyra's own Wi-Fi out of the home network's way when it is time (ApAddress).
+void placeAp(int64_t now) {
+  // Only while the interface is up: lwIP then rebinds the DNS socket with it.
+  if (!g_apOn || !esp_netif_is_netif_up(g_apNetif)) return;
+  const int phones = g_apAddr.pending() ? stations() : 0;
+  const uint32_t to = g_apAddr.due(phones, g_link.up(), now);
+  if (to != 0) {
+    esp_netif_ip_info_t info = {};
+    info.ip.addr = info.gw.addr = htonl(to);
+    info.netmask.addr = htonl(kApMask);
+    esp_netif_dhcps_stop(g_apNetif);  // the next call fails if it still runs
+    const esp_err_t err = esp_netif_set_ip_info(g_apNetif, &info);
+    if (err == ESP_OK) {
+      g_apIp = to;
+      g_apAddr.moved(to);
+      ESP_LOGW(TAG, "Keyra's own Wi-Fi is now at http://%s", toString(to).c_str());
+    } else {
+      ESP_LOGE(TAG, "moving Keyra's own Wi-Fi: %s", esp_err_to_name(err));
+    }
+  }
+  // Also when it did not start with the interface: without it no phone gets an address.
+  esp_netif_dhcp_status_t dhcp;
+  if (esp_netif_dhcps_get_status(g_apNetif, &dhcp) == ESP_OK && dhcp != ESP_NETIF_DHCP_STARTED) {
+    const esp_err_t err = esp_netif_dhcps_start(g_apNetif);
+    if (err != ESP_OK) ESP_LOGE(TAG, "DHCP server: %s", esp_err_to_name(err));
+  }
+  // Their addresses are from the old subnet: rejoining gets them a new one.
+  if (phones > 0 && to != 0 && g_apIp == to) esp_wifi_deauth_sta(0);
+}
+
+void avoidCurrentNode(int64_t now);
+
 void handle(const Msg& m, int64_t now) {
   switch (m.ev) {
     case Ev::Wake: break;
@@ -215,7 +259,21 @@ void handle(const Msg& m, int64_t now) {
       g_ip = m.ip;
       g_homeError = HomeError::None;
       ESP_LOGI(TAG, "home network up: http://%s (keyra.local)", toString(m.ip).c_str());
+      g_apAddr.homeIs({m.ip, m.mask, {dnsServer(ESP_NETIF_DNS_MAIN), dnsServer(ESP_NETIF_DNS_BACKUP)}});
+      placeAp(now);  // first: SNTP asks the home network's DNS server at once
       startSntpOnce();
+      break;
+    case Ev::LostIp:
+      // Joined, but the lease ended and no address came for two minutes more
+      // (esp_netif's lost-IP timer). The driver still calls this connected, so
+      // nothing else notices, and apMode fallback would keep Keyra's own Wi-Fi off.
+      if (!g_link.up()) break;
+      ESP_LOGW(TAG, "home network took the address back; rejoining");
+      avoidCurrentNode(now);
+      g_link.lostWithoutEvent(now);
+      ++g_drops;
+      g_ip = 0;
+      esp_wifi_disconnect();
       break;
     case Ev::Disconnected: {
       g_associated = false;
@@ -244,6 +302,7 @@ void setApOn(bool on) {
     return;  // retried on the next tick
   }
   g_apOn = on;
+  if (on) esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW20);  // limitTxPower() could not while it was off
   ESP_LOGI(TAG, "Keyra's own Wi-Fi %s", on ? "on" : "off (home network connected)");
 }
 
@@ -278,6 +337,10 @@ void applyAp(const Config& c, int64_t now) {
   const esp_err_t started = esp_wifi_start();
   if (err != ESP_OK || started != ESP_OK) {
     ESP_LOGE(TAG, "AP reconfigure failed: %s / start %s", esp_err_to_name(err), esp_err_to_name(started));
+    if (started != ESP_OK) {  // no Wi-Fi at all until the driver starts: again on the next tick
+      std::lock_guard<std::mutex> lock(g_mu);
+      if (!g_wantAp) g_wantAp = c;
+    }
     return;
   }
   limitTxPower();
@@ -312,6 +375,7 @@ bool applyHome(const Home& h, int64_t now) {
   }
   g_link.configure(h.enabled, h.apMode, rejoin, now);
   if (!g_link.up()) g_ip = 0;
+  if (!h.enabled) g_apAddr.homeIs({});
   if (rejoin || !h.enabled) g_homeError = HomeError::None;  // a new network or password: no verdict yet
   if (rejoin) g_lastReason = 0;
   const bool powerChanged = h.enabled != g_home.enabled;
@@ -413,7 +477,8 @@ void pinNode(int64_t now) {
   if (staConfig(g_home, wc) != ESP_OK) return;
   if (avoiding) {
     wifi_scan_config_t sc = {};
-    sc.ssid = wc.sta.ssid;
+    // Not wc.sta.ssid: a 32-byte name has no NUL there and runs on into the password.
+    sc.ssid = reinterpret_cast<uint8_t*>(g_home.ssid.data());
     if (esp_wifi_scan_start(&sc, true) == ESP_OK) {
       uint16_t n = 0;
       esp_wifi_scan_get_ap_num(&n);
@@ -455,6 +520,7 @@ void checkLink(int64_t now) {
 void publish() {
   std::lock_guard<std::mutex> lock(g_mu);
   g_status.apOn = g_apOn;
+  g_status.apIp = toString(g_apIp);
   g_status.homeEnabled = g_home.enabled;
   g_status.homeSsid = g_home.enabled ? g_home.ssid : std::string();
   g_status.homeConnected = g_link.up();
@@ -498,6 +564,7 @@ void netTask(void*) {
     if (now - lastCheck >= kLinkCheckMs) {
       lastCheck = now;
       checkLink(now);
+      placeAp(now);
     }
     publish();
   }
@@ -548,6 +615,7 @@ esp_err_t start(const Config& c, const Home& home) {
   ESP_RETURN_ON_ERROR(esp_wifi_init(&init), TAG, "wifi init");
   ESP_RETURN_ON_ERROR(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, onEvent, nullptr), TAG, "wifi events");
   ESP_RETURN_ON_ERROR(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, onEvent, nullptr), TAG, "ip events");
+  ESP_RETURN_ON_ERROR(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_LOST_IP, onEvent, nullptr), TAG, "ip events");
 
   g_link.boot(home.enabled, home.apMode, monoMs());
   g_ap = c;
@@ -563,7 +631,7 @@ esp_err_t start(const Config& c, const Home& home) {
   limitTxPower();
   const esp_err_t ps = esp_wifi_set_ps(WIFI_PS_NONE);
   if (ps != ESP_OK) ESP_LOGW(TAG, "set_ps(NONE): %s", esp_err_to_name(ps));
-  ESP_RETURN_ON_ERROR(startDns(), TAG, "dns");
+  ESP_RETURN_ON_ERROR(startDns(g_apIp), TAG, "dns");
   // Joins (esp_wifi_connect), scans and SNTP setup run here.
   ESP_RETURN_ON_FALSE(xTaskCreate(netTask, "net", 4096, nullptr, 5, nullptr) == pdPASS, ESP_ERR_NO_MEM, TAG, "task");
 
@@ -620,6 +688,8 @@ std::string homeIp() {
   return g_status.homeIp;
 }
 
+std::string apIp() { return toString(g_apIp); }
+
 esp_err_t scan(std::vector<Network>& out) {
   ESP_RETURN_ON_FALSE(g_started, ESP_ERR_INVALID_STATE, TAG, "not started");
   auto job = std::make_shared<ScanJob>();
@@ -645,16 +715,17 @@ namespace {
 
 // The client's own address is on the AP's network. lwIP accepts a packet for
 // any of its addresses on any interface, so a home-LAN host that routes
-// 192.168.4.1 via Keyra reaches the AP address from outside: the local
+// the AP's address via Keyra reaches it from outside: the local
 // address alone does not prove the request came in on the AP.
-bool peerOnAp(int fd) {
+bool peerOnAp(int fd, uint32_t apIp) {
   sockaddr_storage ps{};
   socklen_t len = sizeof ps;
   if (getpeername(fd, reinterpret_cast<sockaddr*>(&ps), &len) != 0) return false;
-  if (ps.ss_family == AF_INET) return inApSubnet(ntohl(reinterpret_cast<const sockaddr_in*>(&ps)->sin_addr.s_addr));
+  if (ps.ss_family == AF_INET)
+    return inApSubnet(ntohl(reinterpret_cast<const sockaddr_in*>(&ps)->sin_addr.s_addr), apIp);
   if (ps.ss_family != AF_INET6) return false;
   const auto* p6 = reinterpret_cast<const sockaddr_in6*>(&ps);
-  if (const uint32_t v4 = fromV4Mapped(p6->sin6_addr.s6_addr)) return inApSubnet(v4);
+  if (const uint32_t v4 = fromV4Mapped(p6->sin6_addr.s6_addr)) return inApSubnet(v4, apIp);
   // Link-local: the scope is the interface the packet arrived on.
   return g_apNetif && p6->sin6_scope_id == static_cast<uint32_t>(esp_netif_get_netif_impl_index(g_apNetif));
 }
@@ -665,12 +736,14 @@ Via viaForSocket(int fd) {
   sockaddr_storage ss{};
   socklen_t len = sizeof ss;
   if (fd < 0 || getsockname(fd, reinterpret_cast<sockaddr*>(&ss), &len) != 0) return Via::Home;
+  const uint32_t apIp = g_apIp;
   Via local = Via::Home;
-  if (ss.ss_family == AF_INET) local = classify(ntohl(reinterpret_cast<const sockaddr_in*>(&ss)->sin_addr.s_addr));
+  if (ss.ss_family == AF_INET)
+    local = classify(ntohl(reinterpret_cast<const sockaddr_in*>(&ss)->sin_addr.s_addr), apIp);
   if (ss.ss_family == AF_INET6) {
     const uint8_t* a = reinterpret_cast<const sockaddr_in6*>(&ss)->sin6_addr.s6_addr;
     if (const uint32_t v4 = fromV4Mapped(a)) {
-      local = classify(v4);
+      local = classify(v4, apIp);
     } else {
       // Native IPv6 (link-local): the AP's own address.
       esp_ip6_addr_t ap{};
@@ -678,9 +751,9 @@ Via viaForSocket(int fd) {
         local = Via::Ap;
     }
   }
-  if (local != Via::Ap || !peerOnAp(fd)) return Via::Home;
+  if (local != Via::Ap || !peerOnAp(fd, apIp)) return Via::Home;
   std::lock_guard<std::mutex> lock(g_mu);
-  return apOwnsAddress(g_status.apOn, g_homeAddr) ? Via::Ap : Via::Home;
+  return apOwnsAddress(g_status.apOn, g_homeAddr, apIp) ? Via::Ap : Via::Home;
 }
 
 bool timeSynced() {

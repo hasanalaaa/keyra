@@ -9,6 +9,7 @@
 #include "core/ctap.hpp"
 #include "fakes.hpp"
 #include "host_crypto.hpp"
+#include "keyra/fido.hpp"
 #include "keyra/vault.hpp"
 #include "keyra_test.hpp"
 #include "vault_store.hpp"
@@ -20,7 +21,9 @@ using cbor::Value;
 using Bytes = std::vector<uint8_t>;
 
 namespace keyra::vault::test {
-void failNextWrite();  // host_platform.cpp: the vault's next write or remove fails once
+// host_platform.cpp
+void failNextWrite();  // the vault's next write or remove fails once
+std::vector<uint8_t>* hostFile(const std::string& path);  // a vault file's bytes, or null
 }
 
 namespace {
@@ -231,6 +234,38 @@ void restoreFailsWhenTheCounterCannotBeReserved() {
   CHECK(assertWith(r, src.plain, false, &count) && count > src.counter + 1000);
 }
 
+// One damaged record in the vault: the other passkeys sign, the site can register
+// again beside it, and Settings lists it without a site so that it can be deleted.
+void oneDamagedRecordLeavesTheOthersSigning() {
+  CHECK(vault::factoryReset() == vault::Status::Ok && vault::setup(kPass) == vault::Status::Ok);
+  Rig r;
+  Cred bad, good;
+  CHECK(make(r, "bad.example", 1, true, bad));
+  CHECK(make(r, "good.example", 2, true, good));
+  std::vector<Passkey> keys;
+  CHECK(keyra::fido::list(keys) == Result::Ok && keys.size() == 2);
+  uint32_t badId = 0;
+  for (const Passkey& k : keys)
+    if (k.rpId == "bad.example") badId = k.id;
+  char name[16];
+  std::snprintf(name, sizeof name, "f/%08x.bin", static_cast<unsigned>(badId));
+  using vault::test::hostFile;
+  CHECK(hostFile(name) != nullptr);
+  if (Bytes* file = hostFile(name)) (*file)[20] ^= 1;
+  vault::lock();
+  CHECK(vault::unlock(kPass, nullptr) == vault::Status::Ok);
+
+  CHECK(assertWith(r, good, true) && assertWith(r, good, false));
+  CHECK(!assertWith(r, bad, true) && !assertWith(r, bad, false));
+  CHECK(keyra::fido::list(keys) == Result::Ok && keys.size() == 2);
+  for (const Passkey& k : keys) CHECK(k.rpId == (k.id == badId ? "" : "good.example"));
+  Cred again;
+  CHECK(make(r, "bad.example", 1, true, again) && assertWith(r, again, true));
+  CHECK(hostFile(name) != nullptr);
+  CHECK(keyra::fido::remove(badId) == Result::Ok && hostFile(name) == nullptr);
+  CHECK(keyra::fido::list(keys) == Result::Ok && keys.size() == 2);
+}
+
 }  // namespace
 
 int main() {
@@ -240,5 +275,6 @@ int main() {
   replaceTakesTheBackups();
   counterNeverGoesBack();
   restoreFailsWhenTheCounterCannotBeReserved();
+  oneDamagedRecordLeavesTheOthersSigning();
   return KEYRA_TEST_RESULT();
 }

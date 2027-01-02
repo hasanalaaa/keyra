@@ -21,6 +21,8 @@ bool entryRequest(httpd_req_t* r, const cJSON* body, uint32_t id, actions::What 
 // The fields of a `pending` object (SPEC §5 Pending), plus `by` when an access
 // token or an NFC tag armed it.
 void addPending(cJSON* o, const actions::Pending& p);
+// Just that `by`, for a waiting presence op (SPEC §17).
+void addBy(cJSON* o, const std::string& owner);
 // Where a type action can go (SPEC §17 GET /api/agent/targets): USB, Bluetooth,
 // the default, the pairing window and the bonded hosts.
 void addTargets(cJSON* o);

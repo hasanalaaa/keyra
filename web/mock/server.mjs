@@ -14,6 +14,7 @@
 //   MOCK_NVS_RESET=new_version         the boot had to erase NVS (or no_free_pages): nvsReset, 15-min unlock delay
 //   MOCK_NVS_DELAY_MS=3000             that delay, shortened
 //   MOCK_RECORDS=unsupported_format    the tokens and tags records cannot be read (or corrupt)
+//   MOCK_DAMAGED=1                     one seeded account cannot be read (SPEC §6.1) until a Replace restore
 //   MOCK_ENTRIES=5000                  pad the seeded vault with generated accounts up to this many (list performance)
 //   PORT=8787                          listen port
 //
@@ -21,6 +22,7 @@
 //   a computer that was plugged in while unlocked auto-locks, SPEC §12.4)
 //   POST /__mock/ble {pair:"<device name>"} (a device pairs while the window is open) · {connected:bool}
 //     · {autoConnect:bool} (default true: the wanted device connects ~1.5 s after an action is armed)
+//   POST /__mock/expire (the 60 seconds of what waits are over)
 //   POST /__mock/fido {pinSet:bool, pinRetries?:0-8} (the computer set, changed or used the security key PIN)
 //   POST /__mock/sun {id, ctr?} → {url}: what an NTAG 424 DNA secure tag (SPEC §18) would open on its next read
 // Home Wi‑Fi: any network joins ~2 s after the press, except with the password "wrong-password".
@@ -143,9 +145,11 @@ function blePair(name) {
 let settings = defaultSettings();
 let vault = null; // { passphrase, entries: Map<id, Entry> } once initialized
 let unlocked = false;
-let failures = 0;
+// Vault::attempt: a count and a delay for everyone, and the same for browsers the owner trusted (SPEC §6).
+const anyone = { failures: 0, lockedUntil: 0 };
+const trustedTries = { failures: 0, lockedUntil: 0 };
 let failedBefore = 0; // wrong guesses before the latest successful unlock (Vault::failedBeforeUnlock)
-let lockedUntil = 0;
+let unseenFailures = 0; // handlers.cpp g_unseenFailures: their count ended without an unlock that reported them
 let timeValid = false;
 // SPEC §5, clock.cpp Trust: the device clock as an offset from this machine's. Setup, unlock, SNTP and
 // the first setting are trusted; a session request may then move it only within SESSION_SKEW_MS of
@@ -179,8 +183,8 @@ function adoptClock(req, trusted) {
 let nvsReset = ['no_free_pages', 'new_version'].includes(process.env.MOCK_NVS_RESET) ? process.env.MOCK_NVS_RESET : null;
 const NVS_ASSUMED = 14;
 if (nvsReset) {
-  failures = NVS_ASSUMED;
-  lockedUntil = Date.now() + (Number(process.env.MOCK_NVS_DELAY_MS) || 900_000);
+  anyone.failures = NVS_ASSUMED;
+  anyone.lockedUntil = Date.now() + (Number(process.env.MOCK_NVS_DELAY_MS) || 900_000);
 }
 let lastActivity = Date.now();
 // sessions.hpp kMaxUnattendedMs: a press or an unlock proves a person; requests alone do not (F8).
@@ -349,8 +353,9 @@ function autoPress(slot) {
 
 function dropSessionItems() {
   const s = machine.slot;
+  if (machine.typing) machine.typingWithdrawn = true;
   if (!s) return;
-  if (s.kind === 'type' || !['setup', 'factory_reset', 'trust_browser'].includes(s.op)) {
+  if (s.kind === 'type' || s.owner || !['setup', 'factory_reset', 'trust_browser'].includes(s.op)) {
     endCancelled(s);
     machine.slot = null;
   }
@@ -415,7 +420,10 @@ function press(kind) {
     if (s?.kind === 'type' && !machine.typing) {
       machine.slot = null;
       machine.typing = true;
+      machine.typingWithdrawn = false;
       machine.typingSerial = s.req.serial;
+      // Machine::runLocked: armed with nothing plugged in, it is bound to the computer there now.
+      if (t.kind === 'usb' && host.usb) s.req.usbSession ||= usbSession;
       ble.wanted = null; // the job owns the link now
       const text = typedText(s.req);
       setTimeout(() => {
@@ -425,6 +433,9 @@ function press(kind) {
         if (t.kind === 'none') code = 'no_host';
         else if (t.kind === 'usb' && !host.usb) code = 'no_usb';
         else if (t.kind === 'ble' && ble.connected !== t.addr) code = 'no_host';
+        // Machine::mayGoOn: another computer, or a lock, while it typed stops the rest.
+        else if (s.req.usbSession && s.req.usbSession !== usbSession) code = 'host_changed';
+        else if (machine.typingWithdrawn) code = 'cancelled';
         else if (s.req.entry && vault?.entries.has(s.req.id) && vault.entries.get(s.req.id) !== s.req.entry) code = 'entry_changed';
         else if (text === null) code = 'failed';
         else if (s.req.what !== 'probe' && !typeable(text, layoutFor(t), { tabEnter: true })) code = 'unsupported_char';
@@ -676,14 +687,30 @@ function commitPasskeys(r) {
   vault.fidoCounter = r.counter;
 }
 
-/** Merge (or replace) like Vault::importBackup: match by id, then by title+username+url. */
+/** Merge (or replace) like Vault::importBackup: match by id, then by title+username+url, each account here once. */
+const sameSecrets = (x, e) => ['password', 'totp', 'notes', 'sequence'].every((k) => (x[k] ?? '') === (e[k] ?? ''));
+
+// Vault::matchLocked: incoming entry → the account here that it is. Each stands for one, the surest first.
+function matchAlike(incoming) {
+  const own = [...vault.entries.values()];
+  const matches = new Map();
+  const had = (x, e) => x.password === e.password || (x.history ?? []).some((h) => h.password === e.password);
+  for (const sure of [(x, e) => x.id === e.id, sameSecrets, had, () => true]) {
+    for (const e of incoming) {
+      const at = matches.has(e) ? -1 : own.findIndex((x) => dedupeKey(x) === dedupeKey(e) && sure(x, e));
+      if (at >= 0) matches.set(e, own.splice(at, 1)[0]);
+    }
+  }
+  return matches;
+}
+
 function importBackup(incoming, replace) {
   const next = replace ? new Map() : new Map(vault.entries);
   let added = 0;
   let updated = 0;
+  const matches = replace ? new Map() : matchAlike(incoming);
   for (const e of incoming) {
-    let match = !replace && e.id ? next.get(e.id) : undefined;
-    if (!match && !replace) match = [...next.values()].find((x) => dedupeKey(x) === dedupeKey(e));
+    const match = matches.get(e);
     if (match) {
       next.set(match.id, { ...e, id: match.id });
       updated++;
@@ -695,6 +722,7 @@ function importBackup(incoming, replace) {
   }
   if (next.size > MAX_ENTRIES) return 'full';
   vault.entries = next;
+  if (replace) damaged = null;
   return { added, updated };
 }
 
@@ -1263,6 +1291,13 @@ if (!FRESH) {
   if (process.env.MOCK_BLE !== '0') ble.bonds.push({ addr: 'F0:2B:7C:41:9A:D3', name: 'MacBook Air', lastSeen: nowSec() - 86400 * 2, os: 'mac' });
 }
 
+// MOCK_DAMAGED=1: the last seeded account is on flash but does not open.
+let damaged = null;
+if (process.env.MOCK_DAMAGED === '1' && vault) {
+  vault.entries.delete([...vault.entries.keys()].at(-1));
+  damaged = { files: 1, accounts: 1 };
+}
+
 // ---------- HTTP plumbing ----------
 
 // Same headers as the firmware (keyra_api http.cpp). The app is all separate files, so its policy has no
@@ -1525,7 +1560,8 @@ function requestPress(res, op, token, want) {
 /** A new session for this browser (+ the renewed trust cookie). */
 function issueSession(res, req, known, how = 0) {
   unlocked = true;
-  const failedAttempts = failedBefore;
+  const failedAttempts = failedBefore + unseenFailures;
+  unseenFailures = 0;
   if (failedAttempts > 0) logEvent('failed_unlocks', { n: failedAttempts });
   logEvent('unlock', { detail: how });
   const nvs = nvsReset;
@@ -1565,17 +1601,27 @@ function trustRequest(res, req) {
   return send(res, 202, { awaiting: 'button', op: 'trust_browser', expiresIn: exp, cancel: machine.slot?.cancel ?? '', requestId: machine.slot?.requestId ?? '' }, { 'Set-Cookie': `kt=${kt}; HttpOnly; SameSite=Strict; Path=/` });
 }
 
-function throttle() {
-  if (Date.now() < lockedUntil) {
-    const retryAfterMs = lockedUntil - Date.now();
+/** Counts an attempt by this request (429 while its delay runs); returns the count it belongs to. */
+function throttle(req) {
+  const t = knownBrowser(req) ? trustedTries : anyone;
+  if (Date.now() < t.lockedUntil) {
+    const retryAfterMs = t.lockedUntil - Date.now();
     fail(429, 'rate_limited', 'Too many attempts', { retryAfterMs }, { 'Retry-After': String(Math.ceil(retryAfterMs / 1000)) });
   }
-  failures++;
+  t.failures++;
+  return t;
 }
-function wrongAttempt(message) {
-  const retryAfterMs = failures <= 4 ? 0 : Math.min(900, 2 ** (failures - 4)) * 1000;
-  lockedUntil = Date.now() + retryAfterMs;
+function wrongAttempt(t, message) {
+  const retryAfterMs = t.failures <= 4 ? 0 : Math.min(900, 2 ** (t.failures - 4)) * 1000;
+  t.lockedUntil = Date.now() + retryAfterMs;
   fail(401, 'wrong', message, { retryAfterMs });
+}
+/** A right secret ends both counts; from a trusted browser it leaves the strangers' running delay alone. */
+function rightAttempt(t) {
+  // throttle() counted this (right) attempt too; the ones assumed after an NVS reset are left out.
+  failedBefore = Math.max(0, anyone.failures + trustedTries.failures - 1 - (nvsReset ? NVS_ASSUMED : 0));
+  anyone.failures = trustedTries.failures = trustedTries.lockedUntil = 0;
+  if (t === anyone) anyone.lockedUntil = 0;
 }
 
 // ---------- access tokens (SPEC §17; firmware keyra_api/src/tokens.cpp, handlers_agent.cpp) ----------
@@ -1909,7 +1955,7 @@ async function api(req, res, path) {
       const s = visible(machine.slot?.op) ? machine.slot : null;
       return send(res, 200, {
         storageReady: process.env.MOCK_STORAGE_ERROR !== '1',
-        device: { ...device, name: session || via === 'ap' ? settings.deviceName : 'Keyra',
+        device: { ...device, ...(session && { tempC: 47 }), name: session || via === 'ap' ? settings.deviceName : 'Keyra',
           mac: session || via === 'ap' ? device.mac : '', powerDip: process.env.MOCK_POWER_DIP === '1' },
         initialized: vault !== null,
         unlocked,
@@ -1938,6 +1984,7 @@ async function api(req, res, path) {
           awaiting: s?.kind === 'presence',
           op: s?.kind === 'presence' ? s.op : visible(machine.running) ? machine.running : null,
           expiresIn: s?.kind === 'presence' ? s.deadline - Date.now() : 0,
+          ...(session && s?.kind === 'presence' ? byOf(s.owner) : {}),
           result: machine.opResult && visible(machine.opResult.op)
             ? { op: machine.opResult.op, ok: machine.opResult.code === 'done', code: machine.opResult.code, at: Date.now() - machine.opResult.at }
             : null,
@@ -1986,16 +2033,17 @@ async function api(req, res, path) {
       const pass = str(b, 'passphrase');
       if (Buffer.byteLength(pass) > 1024) bad('passphrase too long');
       if (!vault) fail(409, 'not_initialized', 'Keyra is not set up yet');
-      throttle();
+      const tries = throttle(req);
       await sleep(KDF_MS);
-      if (pass !== vault.passphrase) wrongAttempt('Wrong passphrase');
-      failedBefore = Math.max(0, failures - 1 - (nvsReset ? NVS_ASSUMED : 0)); // throttle() counted this (right) attempt too; the assumed ones are left out
-      failures = 0;
-      lockedUntil = 0;
+      if (pass !== vault.passphrase) wrongAttempt(tries, 'Wrong passphrase');
+      rightAttempt(tries);
       withdrawStrangersReset();
       const known = knownBrowser(req);
       // SPEC §8.2: right passphrase, unknown browser on the home network → the button first.
-      if (via === 'home' && !known) return trustRequest(res, req);
+      if (via === 'home' && !known) {
+        unseenFailures += failedBefore;
+        return trustRequest(res, req);
+      }
       adoptClock(req, true); // the right passphrase
       if (known) known.lastSeen = nowSec();
       return issueSession(res, req, known);
@@ -2008,15 +2056,16 @@ async function api(req, res, path) {
       if (!/^[0-9a-f]{40}$/.test(key)) bad('recoveryKey must be 40 hex characters');
       if (!validPassphrase(next)) bad('next must be 10-128 characters');
       if (!vault) fail(409, 'not_initialized', 'Keyra is not set up yet');
-      throttle();
+      const tries = throttle(req);
       await sleep(80);
-      if (!vault.recovery || !safeEqual(key, vault.recovery.key)) wrongAttempt('Wrong recovery key');
-      failedBefore = Math.max(0, failures - 1 - (nvsReset ? NVS_ASSUMED : 0)); // throttle() counted this (right) attempt too; the assumed ones are left out
-      failures = 0;
-      lockedUntil = 0;
+      if (!vault.recovery || !safeEqual(key, vault.recovery.key)) wrongAttempt(tries, 'Wrong recovery key');
+      rightAttempt(tries);
       withdrawStrangersReset();
       const known = knownBrowser(req);
-      if (via === 'home' && !known) return trustRequest(res, req);
+      if (via === 'home' && !known) {
+        unseenFailures += failedBefore;
+        return trustRequest(res, req);
+      }
       vault.passphrase = next;
       adoptClock(req, true);
       console.log('[mock] unlocked with the recovery key; passphrase replaced');
@@ -2046,7 +2095,7 @@ async function api(req, res, path) {
       return send(res, 204, undefined, { 'Set-Cookie': 'ks=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' });
 
     case 'list':
-      return send(res, 200, { entries: [...vault.entries.values()].map(summary) });
+      return send(res, 200, { entries: [...vault.entries.values()].map(summary), ...(damaged && { damaged }) });
 
     case 'get':
       return send(res, 200, entryView(getEntry(m.id), unprotected()));
@@ -2113,24 +2162,24 @@ async function api(req, res, path) {
     case 'import': {
       if (!Array.isArray(b.entries)) bad('"entries" (array) is required');
       if (b.entries.length > 50) bad('at most 50 entries per request');
-      const seen = new Set([...vault.entries.values()].map(dedupeKey));
       let added = 0;
-      let skipped = 0;
+      // A row that repeats an earlier one in everything is skipped; rows that only look alike are not.
+      const rows = [];
       for (const item of b.entries) {
         const e = item && typeof item === 'object' && !Array.isArray(item) ? readEntry(item, true) : 'bad';
-        if (typeof e === 'string' || !validEntry(e) || seen.has(dedupeKey(e))) {
-          skipped++;
-          continue;
-        }
+        if (typeof e !== 'string' && validEntry(e) && !rows.some((x) => dedupeKey(x) === dedupeKey(e) && sameSecrets(x, e))) rows.push(e);
+      }
+      const known = matchAlike(rows);
+      for (const e of rows) {
+        if (known.has(e)) continue;
         if (vault.entries.size >= MAX_ENTRIES) fail(507, 'full', 'Vault is full');
-        seen.add(dedupeKey(e));
         e.id = freshId();
         e.created ||= nowSec();
         e.updated ||= nowSec();
         vault.entries.set(e.id, e);
         added++;
       }
-      return send(res, 200, { added, skipped });
+      return send(res, 200, { added, skipped: b.entries.length - added });
     }
 
     case 'totp': {
@@ -2615,12 +2664,11 @@ async function api(req, res, path) {
       if (Buffer.byteLength(cur) > 1024) bad('passphrase too long');
       if (!validPassphrase(nxt)) bad('next must be 10-128 characters');
       // Vault::changePassphrase goes through attempt(): a wrong `current` is throttled like unlock.
-      throttle();
+      const tries = throttle(req);
       await sleep(KDF_MS);
-      if (cur !== vault.passphrase) wrongAttempt('Wrong passphrase');
-      failedBefore = failures - 1;
-      failures = 0;
-      lockedUntil = 0;
+      if (cur !== vault.passphrase) wrongAttempt(tries, 'Wrong passphrase');
+      rightAttempt(tries);
+      unseenFailures += failedBefore;
       vault.passphrase = nxt;
       logEvent('passphrase');
       return send(res, 204);
@@ -2629,8 +2677,10 @@ async function api(req, res, path) {
     case 'backup': {
       const pass = str(b, 'passphrase');
       if ([...pass].length < 12 || Buffer.byteLength(pass) > 1024) bad('backup passphrase must be at least 12 characters');
+      if (b.partial !== undefined && typeof b.partial !== 'boolean') bad('"partial" must be a boolean');
+      if (damaged && !b.partial) fail(500, 'corrupt', 'Stored data is corrupt');
       if (!mayBackup(sess)) return requestPress(res, 'backup', token, { purpose: 'backup' });
-      settings.lastBackupAt = nowSec();
+      if (!b.partial) settings.lastBackupAt = nowSec();
       const d = new Date();
       const ymd = `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}${String(d.getUTCDate()).padStart(2, '0')}`;
       const out = exportBackup(pass, settings.passkeysInBackup);
@@ -2638,7 +2688,7 @@ async function api(req, res, path) {
       res.writeHead(200, {
         ...SECURITY,
         'Content-Type': 'application/json',
-        'Content-Disposition': `attachment; filename="keyra-backup-${ymd}.json"`,
+        'Content-Disposition': `attachment; filename="keyra-backup-${b.partial ? 'partial-' : ''}${ymd}.json"`,
         'Cache-Control': 'no-store',
       });
       return res.end(out);
@@ -2797,13 +2847,14 @@ async function api(req, res, path) {
         'factory_reset',
         () => {
           lockAll();
+          delete process.env.MOCK_STORAGE_ERROR;
           vault = null;
+          damaged = null;
           settings = defaultSettings();
           Object.assign(ble, { pairingUntil: 0, bonds: [], connected: null, wanted: null });
           trusted.clear();
           applyHome();
-          failures = 0;
-          lockedUntil = 0;
+          for (const t of [anyone, trustedTries]) t.failures = t.lockedUntil = 0;
           machine.last = null;
           console.log('[mock] factory reset');
         },
@@ -2977,6 +3028,11 @@ async function mockControl(req, res, path) {
     return send(res, 400, { error: 'invalid', message: 'Body must be a JSON object' });
   }
   if (path === '/__mock/busy') return send(res, 200, { busy: !!machine.running });
+  if (path === '/__mock/expire') {
+    if (machine.slot) machine.slot.deadline = Date.now();
+    expire();
+    return send(res, 200, {});
+  }
   if (path === '/__mock/button' && (b.press === 'short' || b.press === 'long')) {
     const what = press(b.press);
     console.log(`[mock] button ${b.press}: ${what}`);

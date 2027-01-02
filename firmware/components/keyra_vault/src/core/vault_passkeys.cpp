@@ -82,15 +82,19 @@ Status Vault::loadPasskeysLocked() {
     uint32_t id;
     if (!parseName(name, id)) continue;
     if (fs_->read(recordPath(id), file) != Storage::Read::Ok) return Status::StorageError;
-    if (file.size() < kOverhead || file[0] != kVersion) return Status::Corrupt;
+    // One damaged record must not take the others down. It stays in the list with
+    // no contents, so its id is never given to a new one (which would write over
+    // it) and the owner can see and delete it. A read that failed is no such record.
     SecureBuf plain;
-    if (!plain.alloc(file.size() - kOverhead)) return Status::StorageError;
-    const std::string aad = recordAad(id);
-    switch (p_.crypto.gcmOpen(dek_.data(), file.data() + 1, bytes(aad.c_str()), aad.size(),
-                              file.data() + 13, file.size() - 13, plain.data())) {
-      case Crypto::Open::Ok: break;
-      case Crypto::Open::AuthFailed: return Status::Corrupt;
-      case Crypto::Open::Error: return Status::StorageError;
+    if (file.size() > kOverhead && file[0] == kVersion) {
+      if (!plain.alloc(file.size() - kOverhead)) return Status::StorageError;
+      const std::string aad = recordAad(id);
+      switch (p_.crypto.gcmOpen(dek_.data(), file.data() + 1, bytes(aad.c_str()), aad.size(),
+                                file.data() + 13, file.size() - 13, plain.data())) {
+        case Crypto::Open::Ok: break;
+        case Crypto::Open::AuthFailed: plain.clear(); break;
+        case Crypto::Open::Error: return Status::StorageError;
+      }
     }
     passkeys_.push_back(Slot{id, std::move(plain)});
   }
@@ -124,8 +128,10 @@ Status Vault::passkeyPut(uint32_t& id, const std::vector<uint8_t>& data) {
       if (tries == 32 || !p_.crypto.random(reinterpret_cast<uint8_t*>(&target), sizeof target))
         return Status::StorageError;
     }
-  } else if (find(target) == passkeys_.end()) {
+  } else if (const auto old = find(target); old == passkeys_.end()) {
     return Status::NotFound;
+  } else if (old->plain.size() == 0) {
+    return Status::Corrupt;  // unreadable: only deleted, never written over
   }
 
   SecureBuf plain;

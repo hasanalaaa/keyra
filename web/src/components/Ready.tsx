@@ -3,7 +3,7 @@
 // rhythm while Keyra waits; the gap closes and the line settles to ink on success; it retracts in err on
 // expiry or refusal. CSS only (stroke-dasharray/offset on pathLength 100).
 import type { ComponentChildren, CSSProperties } from 'preact';
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { CONTOUR, CONTOUR_GAP, Icon, type IconName } from './Icon';
 import { Button, Notice } from './ui';
 import { clock, t } from '../lib/i18n';
@@ -51,6 +51,13 @@ export function Ready({ state, deadline = 0, total = 60000, title, body, chip, n
   const warn = state === 'ready' && remaining <= 10000;
   const [announce, setAnnounce] = useState('');
   const announced = useRef(new Set<number>());
+  // The button that led here is gone, and the focus with it: take it, so a screen reader says what to
+  // press and Tab goes on from here. A focus on another control stays there; on the page or the sheet around
+  // this card it says nothing.
+  const group = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (document.activeElement?.contains(group.current)) group.current?.focus({ preventScroll: true });
+  }, []);
   // Where the armed action types, kept for the receipt once the device has cleared it.
   const via = useRef('');
   const pending = app.device?.pending;
@@ -81,7 +88,7 @@ export function Ready({ state, deadline = 0, total = 60000, title, body, chip, n
   const receiptMono = receipt === undefined && via.current ? [via.current, doneAt].filter(Boolean).join(' · ') : '';
 
   return (
-    <div class={`ready ready-${state}${warn ? ' warn' : ''}`} role="group" aria-labelledby="ready-title">
+    <div ref={group} class={`ready ready-${state}${warn ? ' warn' : ''}`} role="group" tabIndex={-1} aria-labelledby="ready-title" aria-describedby={bodyText ? 'ready-body' : undefined}>
       <div class="ring-wrap">
         <svg class="ring" viewBox="0 0 200 200" width="176" height="176" aria-hidden="true">
           <circle class="ring-track" cx="100" cy="100" r="92" />
@@ -103,7 +110,11 @@ export function Ready({ state, deadline = 0, total = 60000, title, body, chip, n
       <h2 class="ready-title" id="ready-title">
         {titleText}
       </h2>
-      {bodyText && <p class="ready-body">{bodyText}</p>}
+      {bodyText && (
+        <p class="ready-body" id="ready-body">
+          {bodyText}
+        </p>
+      )}
       {state === 'typed' && receiptText && (
         <p class="receipt">
           {receiptText}

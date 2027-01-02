@@ -29,6 +29,7 @@ int stations();
 
 struct Status {
   bool apOn = false;
+  std::string apIp;  // 192.168.4.1, or elsewhere when the home network uses that (SPEC §8.2)
   int apClients = 0;
   bool homeEnabled = false, homeConnected = false;
   std::string homeSsid;
@@ -42,6 +43,7 @@ struct Status {
   uint32_t drops = 0;
   uint8_t channel = 0;
 };
+std::string apIp();  // Status::apIp without the rest
 Status status();
 std::string homeIp();  // Status::homeIp without the rest
 

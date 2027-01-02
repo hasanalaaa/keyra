@@ -20,8 +20,8 @@ bool initialized() { return detail::instance().initialized(); }
 bool unlocked() { return detail::instance().unlocked(); }
 uint32_t unlockGeneration() { return detail::instance().generation(); }
 Status setup(const std::string& passphrase) { return detail::instance().setup(passphrase); }
-Status unlock(const std::string& passphrase, uint32_t* retryAfterMs) {
-  return detail::instance().unlock(passphrase, retryAfterMs);
+Status unlock(const std::string& passphrase, uint32_t* retryAfterMs, bool trusted) {
+  return detail::instance().unlock(passphrase, retryAfterMs, trusted);
 }
 void lock() { detail::instance().lock(); }
 Status list(std::vector<Entry>& out) { return detail::instance().list(out); }
@@ -32,26 +32,33 @@ Status remove(uint32_t id) { return detail::instance().remove(id); }
 Status touch(uint32_t id, int64_t now, bool password, bool* burned) {
   return detail::instance().touch(id, now, password, burned);
 }
-Status changePassphrase(const std::string& cur, const std::string& next, uint32_t* retryAfterMs) {
-  return detail::instance().changePassphrase(cur, next, retryAfterMs);
+Damage damage() { return detail::instance().damage(); }
+Status checkChange(uint32_t id, bool remove) { return detail::instance().checkChange(id, remove); }
+Status findKnown(const std::vector<Entry>& rows, std::vector<bool>& known) {
+  return detail::instance().findKnown(rows, known);
+}
+Status changePassphrase(const std::string& cur, const std::string& next, uint32_t* retryAfterMs, bool trusted) {
+  return detail::instance().changePassphrase(cur, next, retryAfterMs, trusted);
 }
 Status createRecovery(int64_t now, RecoveryKey& out) { return detail::instance().createRecovery(now, out); }
 Status removeRecovery() { return detail::instance().removeRecovery(); }
 RecoveryInfo recoveryInfo() { return detail::instance().recoveryInfo(); }
-Status recover(const RecoveryKey& key, const std::string& next, uint32_t* retryAfterMs) {
-  return detail::instance().recover(key, next, retryAfterMs);
+Status recover(const RecoveryKey& key, const std::string& next, uint32_t* retryAfterMs, bool trusted) {
+  return detail::instance().recover(key, next, retryAfterMs, trusted);
 }
 Status checkRecovery(const RecoveryKey& key, uint32_t* retryAfterMs) {
   return detail::instance().checkRecovery(key, retryAfterMs);
 }
-Status exportBackup(const std::string& backupPass, std::string& outJson, bool passkeys, uint32_t counter) {
-  return detail::instance().exportBackup(backupPass, outJson, passkeys, counter);
+Status exportBackup(const std::string& backupPass, std::string& outJson, bool passkeys, uint32_t counter,
+                    bool partial) {
+  return detail::instance().exportBackup(backupPass, outJson, passkeys, counter, partial);
 }
 Status exportBackupStream(const std::string& backupPass,
                           const std::function<bool(const char*, size_t)>& sink,
-                          bool passkeys, uint32_t counter) {
-  return detail::instance().exportBackupStream(backupPass, sink, passkeys, counter);
+                          bool passkeys, uint32_t counter, bool partial) {
+  return detail::instance().exportBackupStream(backupPass, sink, passkeys, counter, partial);
 }
+Status checkExport(bool passkeys, bool partial) { return detail::instance().checkExport(passkeys, partial); }
 Status importBackup(const std::string& backupPass, const std::string& json, bool replace,
                     size_t* added, size_t* updated, PasskeyRestore* passkeys) {
   return detail::instance().importBackup(backupPass, json, replace, added, updated, passkeys);
