@@ -7,6 +7,7 @@ idf_component_register(
     "src/core/backup_stream.cpp"
     "src/core/bucket.cpp"
     "src/core/entry_codec.cpp"
+    "src/core/gcm_blocks.cpp"
     "src/core/json.cpp"
     "src/core/secure_buf.cpp"
     "src/core/sequence.cpp"

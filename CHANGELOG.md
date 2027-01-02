@@ -46,6 +46,10 @@ All notable changes to Keyra are documented here. The format follows
 
 ### Fixed
 
+- **Backups can be restored again.** Every backup made with 0.3.3 to 0.4.7 was refused as "wrong passphrase", even
+  with the right one: the chip's encryption driver does not join pieces the way the standard says, and the tests on a
+  computer did not show it. Keep those files: this version restores them, and the backups it makes are standard
+  AES-256-GCM. Found and checked on a real board.
 - `docs/HARDWARE.md` no longer says there is no enclosure.
 - The backup button no longer stays disabled when the settings request fails.
 - Signing in with several passkeys on one site works after a slow unlock and press.

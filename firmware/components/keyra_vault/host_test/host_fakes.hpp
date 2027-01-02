@@ -103,6 +103,7 @@ class FakeClock : public Clock {
 class OpenSslCrypto : public Crypto {
  public:
   int pbkdf2Calls = 0;
+  bool rawPieces = false;  // gcmStream without WholeBlocks, as 0.3.3 to 0.4.7 wrote backups
   std::function<void()> onPbkdf2;  // observe state at the moment the KDF starts
 
   bool random(uint8_t* out, size_t n) override;
@@ -112,7 +113,9 @@ class OpenSslCrypto : public Crypto {
                const uint8_t* in, size_t n, uint8_t* out) override;
   Open gcmOpen(const uint8_t key[32], const uint8_t iv[12], const uint8_t* aad, size_t aadLen,
                const uint8_t* in, size_t n, uint8_t* out) override;
+  // Behaves like the chip's driver, not like OpenSSL (host_fakes.cpp).
   std::unique_ptr<Aead> gcmStream(const uint8_t key[32], const uint8_t iv[12], bool encrypt) override;
+  bool aesBlock(const uint8_t key[32], const uint8_t in[16], uint8_t out[16]) override;
   bool hmac(Hash h, const uint8_t* key, size_t keyLen, const uint8_t* msg, size_t msgLen,
             uint8_t* out, size_t* outLen) override;
 };

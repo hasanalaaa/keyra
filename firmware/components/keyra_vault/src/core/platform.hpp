@@ -77,8 +77,11 @@ class Crypto {
   // in = ciphertext || tag (n >= 16); out receives n - 16 bytes.
   virtual Open gcmOpen(const uint8_t key[32], const uint8_t iv[12], const uint8_t* aad,
                        size_t aadLen, const uint8_t* in, size_t n, uint8_t* out) = 0;
+  // Standard GCM whatever the lengths of the pieces (gcm_blocks.hpp).
   virtual std::unique_ptr<Aead> gcmStream(const uint8_t key[32], const uint8_t iv[12],
                                            bool encrypt) = 0;
+  // One AES-256 block. in and out are different buffers.
+  virtual bool aesBlock(const uint8_t key[32], const uint8_t in[16], uint8_t out[16]) = 0;
   // out must hold 64 bytes; returns digest length via outLen.
   virtual bool hmac(Hash h, const uint8_t* key, size_t keyLen, const uint8_t* msg, size_t msgLen,
                     uint8_t* out, size_t* outLen) = 0;

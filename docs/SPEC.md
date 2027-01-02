@@ -950,6 +950,12 @@ Design, key formats and honest limits: [FIDO.md](FIDO.md). Contract points:
   anything, a restore with passkeys raises the counter reservation to the
   backup's counter + 1000 + 1024; if that cannot be saved it fails with nothing
   changed (500 `storage`, or the press ends `failed`). Credentials keep BE = BS = 0.
+- **Backup files of 0.3.3 to 0.4.7** are v3 in everything but the cipher. ESP-IDF's AES driver starts a new key
+  stream block at every piece it is given and pads each piece in the seal's hash, and the exporter gave it pieces of
+  any length: the opening `{"entries":[`, each account with the comma before it, `]`, the passkeys member and `}`.
+  Such a file is not standard AES-GCM, and no released version could restore it. `gcm_blocks.hpp` now gives the
+  driver whole blocks, so new files are standard; the restore tells the old form by its first bytes
+  (`OldPieces::recognises`), reads it with the same pieces and checks its seal as strictly.
 - **Counter** ([FIDO.md](FIDO.md#keys-and-storage)). NVS holds the last value
   issued; the vault record `fidoctr.bin` (AES-256-GCM with the DEK, AAD
   `"keyra/fidoctr/v1"`, plaintext u32 LE, absent = none) holds a reservation R,

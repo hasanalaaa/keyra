@@ -20,6 +20,7 @@ add_library(keyra_vault_host STATIC
   ${VAULT_DIR}/src/core/backup_stream.cpp
   ${VAULT_DIR}/src/core/bucket.cpp
   ${VAULT_DIR}/src/core/entry_codec.cpp
+  ${VAULT_DIR}/src/core/gcm_blocks.cpp
   ${VAULT_DIR}/src/core/json.cpp
   ${VAULT_DIR}/src/core/secure_buf.cpp
   ${VAULT_DIR}/src/core/sequence.cpp
