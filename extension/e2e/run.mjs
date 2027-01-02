@@ -515,10 +515,86 @@ async function functional() {
   const after = (await api('GET', `/api/entries/${before.id}`)).body;
   check(after.history.length === before.history.length + 1, 'the old password went to its history');
 
+  // 5b. Saving when Keyra cannot take it right now, and when the password is no longer held.
+  await b.sw.evaluate(async () => {
+    const { settings } = await chrome.storage.local.get('settings');
+    await chrome.storage.local.set({ settings: { ...settings, never: [] } });
+  });
+  const offerOn = async (user) => {
+    const p = await openSite(b, at('newsite.example', '/login'));
+    await p.evaluate(() => document.addEventListener('submit', (e) => e.preventDefault())); // a page that signs in without navigating
+    await p.locator('#login_field').fill(user);
+    await p.locator('#password').fill('Only-Copy-Of-This-1');
+    await p.locator('#password').press('Enter');
+    await card(p).getByText('Save to Keyra?').waitFor({ timeout: 15000 });
+    await sleep(700); // past the click guard of a new card
+    return p;
+  };
+  const clickSave = (p) => card(p).locator('button', { hasText: /^Save$/ }).click();
+  const r1 = await offerOn('retry-me');
+  await api('POST', '/api/lock', {});
+  await clickSave(r1);
+  await card(r1).getByText('Keyra is locked').waitFor({ timeout: 15000 });
+  await phoneUnlock();
+  await sleep(700);
+  const again = card(r1).locator('button', { hasText: 'Try again' });
+  check((await again.count()) === 1, 'a save that met a locked Keyra offers "Try again"');
+  if (await again.count()) {
+    await again.click();
+    await card(r1).getByText("Press Keyra's button").waitFor({ timeout: 15000 });
+    await button();
+    await card(r1).getByText('Saved to Keyra').waitFor({ timeout: 8000 });
+    check((await entries()).some((e) => e.username === 'retry-me'), 'and then saves the same password');
+  }
+  await r1.close();
+
+  // A missed press: the password is still there for another try, and gone once the card is closed.
+  const r4 = await offerOn('missed-press');
+  await clickSave(r4);
+  await card(r4).getByText("Press Keyra's button").waitFor({ timeout: 15000 });
+  await fetch(`${local}/__mock/expire`, { method: 'POST' });
+  const once = card(r4).locator('button', { hasText: 'Try again' });
+  check(await once.waitFor({ timeout: 8000 }).then(() => true, () => false), 'a save whose press was missed offers "Try again"');
+  await once.click();
+  await card(r4).getByText("Press Keyra's button").waitFor({ timeout: 15000 });
+  await button();
+  await card(r4).getByText('Saved to Keyra').waitFor({ timeout: 8000 });
+  check((await entries()).some((e) => e.username === 'missed-press'), 'and then saves the same password');
+  const saveRecords = () => b.sw.evaluate(async () => Object.keys(await chrome.storage.session.get(null)).filter((k) => k.startsWith('save:')).length);
+  check((await saveRecords()) === 0, 'nothing of it is kept once it is saved');
+  await r4.close();
+
+  const r2 = await offerOn('too-late');
+  // What the service worker does once the two minutes are over.
+  await b.sw.evaluate(async () => chrome.storage.session.remove(Object.keys(await chrome.storage.session.get(null)).filter((k) => k.startsWith('save:'))));
+  await clickSave(r2);
+  await card(r2).locator('button', { hasText: 'Cancel' }).or(card(r2).getByText('That login is gone')).first().waitFor({ timeout: 8000 });
+  check((await card(r2).getByText("Press Keyra's button").count()) === 0, 'a save whose password is gone never asks for the press');
+  await r2.close();
+
+  const r3 = await offerOn('nearly-late');
+  await b.sw.evaluate(async () => {
+    for (const [k, v] of Object.entries(await chrome.storage.session.get(null))) if (k.startsWith('save:')) await chrome.storage.session.set({ [k]: { ...v, at: Date.now() - 116_000 } });
+  });
+  await r3.reload();
+  await card(r3).getByText('Save to Keyra?').waitFor({ timeout: 4000 });
+  check(await card(r3).waitFor({ state: 'detached', timeout: 7000 }).then(() => true, () => false), 'the save card goes when the two minutes are over');
+  await r3.close();
+
   // 6. The popup: logins for this site, search, type into the page.
   await gh.goto(at('github.com', '/login'));
   const p2 = await popup(b, gh);
   await p2.locator('[data-testid=here] .row', { hasText: 'GitHub' }).waitFor();
+  // Keyra locks while the popup is open: the search says so instead of "no matches", and recovers.
+  await api('POST', '/api/lock', {});
+  await p2.locator('.search input').fill('zain');
+  const answer = p2.locator('[data-testid=results] li').first();
+  await answer.waitFor({ timeout: 15000 }).catch(() => undefined);
+  const said = (await answer.textContent({ timeout: 500 }).catch(() => '')) ?? '';
+  check(/locked/i.test(said), `popup: a search Keyra cannot answer says why (${said})`);
+  await phoneUnlock();
+  await p2.locator('.search input').fill('zai');
+  check(await p2.locator('[data-testid=results] .row').first().waitFor({ timeout: 15000 }).then(() => true, () => false), 'popup: and finds logins once Keyra is unlocked');
   check(await p2.getByText('On github.com').isVisible(), 'popup: logins for the current site');
   await p2.locator('.search input').fill('zain');
   await p2.locator('[data-testid=results] .row').first().waitFor();

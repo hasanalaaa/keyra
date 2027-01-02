@@ -81,6 +81,8 @@ interface SaveRecord {
   url: string;
   at: number;
   loads: number;
+  /** Keyra waits for the press: the page's own card says so, and nothing offers it again. */
+  sent?: true;
 }
 const saveKey = (tabId: number) => `save:${tabId}`;
 const offering = new Map<number, Promise<SaveCard | null>>();
@@ -117,7 +119,7 @@ function nonce(): string {
   return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-/** "Chrome on Mac" — how the token is listed in Keyra → Settings → Apps and agents. */
+/** "Chrome on Mac" — how the token is listed in Keyra → Device → Apps and agents. */
 export function browserLabel(ua: string): string {
   const has = (x: string) => ua.includes(x);
   const b = has('Edg/') ? 'Edge' : has('OPR/') ? 'Opera' : has('Vivaldi') ? 'Vivaldi' : has('Firefox/') ? 'Firefox' : has('Chrome/') ? 'Chrome' : has('Safari/') ? 'Safari' : 'Browser';
@@ -259,6 +261,7 @@ async function onPage(msg: PageMsg, sender: chrome.runtime.MessageSender): Promi
           matchCache.clear();
           entriesCache = null;
         }
+        if (owner?.kind === 'save' && (status.state === 'saved' || status.state === 'cancelled')) await dropSave(tabId);
         return { ok: true, status };
       }
       case 'cancel': {
@@ -268,6 +271,7 @@ async function onPage(msg: PageMsg, sender: chrome.runtime.MessageSender): Promi
         const c = await client();
         try {
           await patient(() => c.cancel(owner?.requestId));
+          if (owner?.kind === 'save') await dropSave(tabId);
           return { ok: true, cancelled: true };
         } catch (e) {
           // 409 not_cancelled: nothing of this token waits any more (typed, expired, …); status tells which.
@@ -333,10 +337,10 @@ async function offer(
   let card: SaveCard;
   if (same) {
     if (!snap.isNew) return null; // a plain sign-in with a login Keyra already has
-    card = { mode: 'update', host, title: same.title, username, replace: same.id };
+    card = { mode: 'update', host, title: same.title, username, replace: same.id, expiresIn: HOLD_MS };
   } else {
     if (!snap.isNew && !username && matches.length > 0) return null; // most likely a sign-in with one of those
-    card = { mode: 'create', host, title: snap.title || host, username };
+    card = { mode: 'create', host, title: snap.title || host, username, expiresIn: HOLD_MS };
   }
   held.set(tabId, { password: snap.password, at: Date.now() });
   await ext.storage.session.set({ [saveKey(tabId)]: { card, url: originOf(url), at: Date.now(), loads: 1 } satisfies SaveRecord });
@@ -352,13 +356,14 @@ async function pendingCard(tabId: number): Promise<SaveCard | null> {
     await dropSave(tabId);
     return null;
   }
+  if (rec.sent) return null;
   await ext.storage.session.set({ [saveKey(tabId)]: { ...rec, loads: rec.loads + 1 } });
-  return rec.card;
+  return { ...rec.card, expiresIn: HOLD_MS - (Date.now() - rec.at) };
 }
 
 async function decide(tabId: number, decision: 'save' | 'later' | 'never', settings: Settings): Promise<unknown> {
   const rec = (await ext.storage.session.get(saveKey(tabId)))[saveKey(tabId)] as SaveRecord | undefined;
-  if (decision !== 'save' || !rec) {
+  if (decision !== 'save') {
     if (decision === 'never' && rec && !settings.never.includes(rec.card.host)) {
       await ext.storage.local.set({ settings: { ...settings, never: [...settings.never, rec.card.host].sort() } });
     }
@@ -366,7 +371,8 @@ async function decide(tabId: number, decision: 'save' | 'later' | 'never', setti
     return { ok: true };
   }
   const pw = held.get(tabId);
-  if (!pw) {
+  if (!rec || !pw) {
+    // Dropped after HOLD_MS (sweep): nothing was sent, so never answer as if Keyra waited for the press.
     await dropSave(tabId);
     return { ok: false, code: 'not_found' };
   }
@@ -374,7 +380,11 @@ async function decide(tabId: number, decision: 'save' | 'later' | 'never', setti
   const c = await client();
   const r = await patient(() => c.save({ title: card.title, url: rec.url, username: card.username || undefined, password: pw.password, replace: card.replace }));
   owner = { tabId, kind: 'save', host: card.host, requestId: r.requestId };
-  await dropSave(tabId); // sent once; Keyra holds it until the press
+  // A missed press leaves no other copy of a new password: kept for "Try again" until Keyra has saved it,
+  // the card is closed, or the two minutes are over.
+  const at = Date.now();
+  held.set(tabId, { password: pw.password, at });
+  await ext.storage.session.set({ [saveKey(tabId)]: { ...rec, at, sent: true } satisfies SaveRecord });
   return { ok: true, ...r };
 }
 

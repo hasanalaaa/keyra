@@ -81,10 +81,10 @@ it needs a Mac, Xcode and signing, and has not been tested.
 3. The tab hands the new access token to the extension and closes by itself.
    The web app does not keep it.
 
-Instead of step 2–3 you can create a token yourself in **Settings → Apps and
+Instead of step 2–3 you can create a token yourself in **Device → Apps and
 agents** (used by **Browser**) and paste it under **Paste a token instead**.
 To disconnect, use **Settings → Disconnect this browser** in the popup, and
-revoke the token in Keyra's **Settings → Apps and agents** (that stops it at
+revoke the token in Keyra's **Device → Apps and agents** (that stops it at
 once, everywhere).
 
 The computer must reach Keyra: Keyra on your home Wi‑Fi (SPEC §8.2), or the
@@ -100,7 +100,9 @@ computer on Keyra's own Wi‑Fi.
   is closed to them.
 - A password you type into a website's form is held only in the service
   worker's memory between sending the form and your answer to the save card (at
-  most two minutes), and sent once to Keyra when you choose **Save**. The card
+  most two minutes), and sent to Keyra only when you choose **Save**. If you miss
+  the press, **Try again** sends it again: until Keyra has saved it, it is kept for at
+  most two more minutes, and dropped as soon as you close the card. The card
   itself (site, title, username, no password) waits in `storage.session` for that
   tab, which the browser clears when it closes.
 - Matching sends Keyra the page's host name (`github.com`), never the path or
