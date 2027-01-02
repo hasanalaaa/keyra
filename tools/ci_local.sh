@@ -24,6 +24,7 @@ node web/scripts/verify-www.mjs
 
 step "Website and installer checks"
 node --test site/release.test.mjs
+python3 -B tools/test_release.py
 python3 tools/check_enclosure.py
 node site/build.mjs --out "$out/site"
 

@@ -113,7 +113,7 @@
         <button type="button" data-press-btn aria-describedby="press-hint"><span class="sr-only">اضغط زر Keyra</span></button>
         <span id="press-hint">جرّب: اضغط</span>
       </div>
-      <p class="sr-only" aria-live="polite" data-press-status data-wait="ينتظر ضغطتك" data-done="تمّت الكتابة"></p>
+      <p class="sr-only" aria-live="polite" data-press-status data-done="تمّت الكتابة"></p>
     </div>
   </div>
 </section>
@@ -220,7 +220,7 @@
           <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span><b>التطبيقات والإضافة ووكلاء الذكاء الاصطناعي</b> يأخذون رموزاً تُجهّز ولا تقرأ: تطلب الكتابة ولا تقرأ أبداً.</span></li>
           <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span><b>إقران البلوتوث يُفتح دقيقتين</b> بعد ضغطة فقط. وفي بقية الوقت لا تتصل إلا الأجهزة المقترنة.</span></li>
           <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span><b>البيانات المفكوكة في الذاكرة فقط وهو مفتوح</b>، وتُمسح عند القفل. ويقفل وحده عند فصل الكمبيوتر أو نومه.</span></li>
-          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span><b>التحديثات يجب أن تكون موقّعة</b> بمفتاحك، ولا يرجع لنسخة أقدم، وإن فشلت النسخة الجديدة يرجع للقديمة وحده.</span></li>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span><b>التحديثات يجب أن تكون موقّعة</b> بمفتاح إصدارات Keyra، ولا يرجع لنسخة أقدم، وإن فشلت النسخة الجديدة يرجع للقديمة وحده.</span></li>
         </ul>
       </div>
       <div class="no reveal">
@@ -343,6 +343,7 @@
           <pre><code>esptool.py --chip esp32s3 -p &lt;PORT&gt; write_flash \
   0x0 bootloader.bin 0x8000 partition-table.bin \
   0xf000 ota_data_initial.bin 0x20000 keyra-firmware.bin</code></pre>
+          <p class="small" style="margin-block-start:14px"><b>هذا الملف للوحة DevKitC-1 v1.1.</b> لأي لوحة أخرى استبدل <code>keyra-firmware.bin</code> بملف لوحتك من الإصدار نفسه، <code dir="ltr">keyra-firmware-&lt;id&gt;.bin</code>. مع الملف الخطأ قد لا يعمل الزر ولا الضوء.</p>
         </details>
       </div>
     </div>

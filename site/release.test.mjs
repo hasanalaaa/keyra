@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { inventory, validatedRelease, readRelease } from './release.mjs';
 
 const offsets = `0x0 bootloader.bin
@@ -104,4 +105,34 @@ test('board mismatches and provenance drift stop publishing', (t) => {
   contents[image][350] = 1;
   refresh();
   assert.throws(check, /provenance/);
+});
+
+test('the command line names the file of other boards, in both languages', () => {
+  for (const page of ['index.html', 'ar/index.html']) {
+    const cli = /<details class="cli">[\s\S]*?<\/details>/.exec(readFileSync(new URL(page, import.meta.url), 'utf8'))[0];
+    assert.match(cli, /keyra-firmware-&lt;id&gt;\.bin/, page);
+  }
+});
+
+test('the looping demo speaks only after the visitor presses', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const spoken = [];
+  const status = { dataset: { wait: 'Waiting', done: 'Typed' }, set textContent(text) { if (text) spoken.push(text); } };
+  let click;
+  let show;
+  const button = { addEventListener: (_, run) => { click = run; } };
+  const demo = { dataset: {}, querySelector: (s) => (s === '[data-press-btn]' ? button : status) };
+  runInNewContext(readFileSync(new URL('assets/site.js', import.meta.url), 'utf8'), {
+    setTimeout, clearTimeout,
+    document: { querySelector: (s) => (s === '[data-press]' ? demo : null) },
+    matchMedia: () => ({ matches: false }),
+    IntersectionObserver: class { constructor(run) { show = run; } observe() {} },
+  });
+  show([{ isIntersecting: true }]);
+  t.mock.timers.tick(6000);
+  assert.equal(demo.dataset.mode, 'done'); // the loop ran by itself, silently
+  t.mock.timers.tick(3200);
+  assert.deepEqual(spoken, []);
+  click();
+  assert.deepEqual(spoken, ['Typed']);
 });

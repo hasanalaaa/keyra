@@ -17,7 +17,7 @@ jobs:
     name: Host tests (vault, HID keymap, API state machine)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # keyra_vault host tests link OpenSSL 3 for the reference crypto backend.
       - name: Install OpenSSL 3 headers
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libssl-dev
@@ -38,8 +38,8 @@ jobs:
     name: Isolated YD HTTPS profile
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: espressif/esp-idf-ci-action@v1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: espressif/esp-idf-ci-action@e6f5c74232b1ccd4c97ed641f1e48553853f1fd5 # v1.2.0
         with:
           esp_idf_version: v6.0.2
           target: esp32s3
@@ -55,8 +55,8 @@ jobs:
     name: Web app (typecheck, unit tests, build)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.23.1
           cache: npm
@@ -69,6 +69,7 @@ jobs:
         run: |
           node web/scripts/verify-www.mjs
           node --test site/release.test.mjs
+          python3 -B tools/test_release.py
           python3 tools/check_enclosure.py
           node site/build.mjs --out "$RUNNER_TEMP/keyra-preview"
       - name: Exercise the web app against the mock
@@ -82,8 +83,8 @@ jobs:
     name: Browser extension (typecheck, unit tests, build, e2e)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.23.1
           cache: npm
@@ -99,7 +100,7 @@ jobs:
       - run: npm --prefix extension run build
       - run: npm --prefix extension exec -- playwright install --with-deps chromium
       - run: SHOTS=0 npm --prefix extension run e2e
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: keyra-companion
           if-no-files-found: error
@@ -111,8 +112,8 @@ jobs:
     name: keyra-mcp (tests against the device mock)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.23.1
           cache: npm
@@ -126,13 +127,13 @@ jobs:
     name: Android app (unit tests, builds, lint)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
           java-version: 17
       # The API tests start web/mock/server.mjs, so Node is needed too.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.23.1
       - name: Test, build and lint
@@ -153,9 +154,9 @@ jobs:
             command: idf.py -B build-release -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.release" build
             build_dir: build-release
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Build with ESP-IDF v6.0.2
-        uses: espressif/esp-idf-ci-action@v1
+        uses: espressif/esp-idf-ci-action@e6f5c74232b1ccd4c97ed641f1e48553853f1fd5 # v1.2.0
         with:
           esp_idf_version: v6.0.2
           target: esp32s3
@@ -165,7 +166,7 @@ jobs:
         if: matrix.profile == 'release'
         run: python3 tools/check_release.py devkitc1 firmware/build-release/sdkconfig
       - name: Upload firmware images
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: keyra-firmware-${{ matrix.profile }}
           if-no-files-found: error
@@ -182,7 +183,7 @@ jobs:
     outputs:
       ids: ${{ steps.ids.outputs.ids }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # build_boards.sh checks boards.json (ids, one default, a .defaults file each) before listing.
       - id: ids
         run: echo "ids=$(tools/build_boards.sh --ids | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().split()))')" >> "$GITHUB_OUTPUT"
@@ -196,9 +197,9 @@ jobs:
       matrix:
         board: ${{ fromJSON(needs.board-ids.outputs.ids) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Build with ESP-IDF v6.0.2
-        uses: espressif/esp-idf-ci-action@v1
+        uses: espressif/esp-idf-ci-action@e6f5c74232b1ccd4c97ed641f1e48553853f1fd5 # v1.2.0
         with:
           esp_idf_version: v6.0.2
           target: esp32s3

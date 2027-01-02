@@ -113,7 +113,7 @@
         <button type="button" data-press-btn aria-describedby="press-hint"><span class="sr-only">Press Keyra’s button</span></button>
         <span id="press-hint">Try it: press</span>
       </div>
-      <p class="sr-only" aria-live="polite" data-press-status data-wait="Waiting for your press" data-done="Typed"></p>
+      <p class="sr-only" aria-live="polite" data-press-status data-done="Typed"></p>
     </div>
   </div>
 </section>
@@ -220,7 +220,7 @@
           <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span><b>Apps, the extension and AI agents</b> get arm-only tokens: they can ask Keyra to type, never read.</span></li>
           <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span><b>Bluetooth pairing opens for 2 minutes</b>, only after a press. The rest of the time only paired devices can connect.</span></li>
           <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span><b>Decrypted data lives in RAM only while unlocked</b>, and is wiped on lock. It locks when the computer is unplugged or sleeps.</span></li>
-          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span><b>Updates must be signed</b> with your release key, never older, and roll back by themselves if they fail to start.</span></li>
+          <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span><b>Updates must be signed</b> with Keyra’s release key, never older, and roll back by themselves if they fail to start.</span></li>
         </ul>
       </div>
       <div class="no reveal">
@@ -343,6 +343,7 @@
           <pre><code>esptool.py --chip esp32s3 -p &lt;PORT&gt; write_flash \
   0x0 bootloader.bin 0x8000 partition-table.bin \
   0xf000 ota_data_initial.bin 0x20000 keyra-firmware.bin</code></pre>
+          <p class="small" style="margin-block-start:14px"><b>This file is for the DevKitC-1 v1.1.</b> For any other board replace <code>keyra-firmware.bin</code> with that board’s own file from the release, <code>keyra-firmware-&lt;id&gt;.bin</code>. With the wrong file the button and the light may not work.</p>
         </details>
       </div>
     </div>
