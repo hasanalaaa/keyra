@@ -39,6 +39,7 @@ import app.keyra.android.api.KeyraApi
 import app.keyra.android.api.State
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
 /** Where one "press Keyra's button" request stands. */
@@ -55,6 +56,14 @@ private const val POLL_MS = 2000L // the token budget is 10 requests per 10 s (S
 private const val GRACE_MS = 5000L
 
 /**
+ * Arms off the main thread. When the screen that asked is closed before Keyra answers, the request
+ * is withdrawn: nothing would show that Keyra waits, and the next press would type it.
+ */
+suspend fun armOrWithdraw(api: KeyraApi, arm: () -> Armed): Armed = withContext(Dispatchers.IO) {
+    arm().also { if (!isActive) runCatching { api.cancel(it.requestId) } }
+}
+
+/**
  * Arms with [arm], then polls the request by its requestId (SPEC §12.6a) until it ends, the
  * deadline passes or Keyra cannot be asked any more. Every step goes to [show]. Wi-Fi hiccups
  * are common while Keyra types over Bluetooth, so network errors are retried until the deadline.
@@ -62,7 +71,7 @@ private const val GRACE_MS = 5000L
 suspend fun runPress(context: Context, api: KeyraApi, arm: () -> Armed, show: (Press) -> Unit) {
     show(Press.Arming)
     val armed = try {
-        withContext(Dispatchers.IO) { arm() }
+        armOrWithdraw(api, arm)
     } catch (e: Exception) {
         return show(Press.Done(false, Keyra.message(context, e)))
     }

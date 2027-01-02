@@ -137,11 +137,9 @@ fun HomeScreen(generation: Int, openSettings: () -> Unit, openGenerator: () -> U
                 info
             }
             (info as? TargetInfo.Known)?.let { known ->
-                val valid = stillValid(target, known.targets.bonds)
-                if (valid != target) {
-                    target = valid
-                    store.target = valid
-                }
+                // Keyra forgot the device to type into: ask. Its own choice instead would usually be the
+                // computer on USB, and the password would be typed there unasked.
+                if (target != null && stillValid(target, known.targets.bonds) == null) pickTarget = true
             }
             refreshing = false
         }

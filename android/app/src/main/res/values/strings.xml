@@ -71,6 +71,9 @@
     <string name="err_not_found">This login is not available to this token.</string>
     <string name="err_forbidden">This token cannot do that. Create a token of the kind \"App\".</string>
     <string name="err_no_time">Keyra\'s clock is not set, so it cannot make a 2FA code yet.</string>
+    <string name="err_ble_disabled">Bluetooth is turned off on Keyra. Turn it on in its web app, then try again.</string>
+    <string name="err_bonds_full">Keyra is already paired with 4 devices. Forget one in its web app, then try again.</string>
+    <string name="err_ble_unavailable">Bluetooth is not working on Keyra. Unplug Keyra, plug it back in and try again.</string>
     <string name="err_not_cancelled">No request of yours is waiting for the button.</string>
     <string name="err_entry_changed">This account changed after you asked. Nothing was typed; request it again.</string>
     <string name="err_no_usb">Keyra is not connected to the computer by USB. Connect it and try again.</string>

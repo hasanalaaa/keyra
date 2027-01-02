@@ -143,8 +143,16 @@ class SaveActivity : ComponentActivity() {
                                         } else if (a != null) {
                                             val u = username
                                             val pw = password
-                                            password = "" // sent once; Keyra holds it until the press or the timeout
-                                            scope.launch { runPress(this@SaveActivity, a, { a.save(t, url, u, pw) }) { press = it } }
+                                            error = null
+                                            scope.launch {
+                                                // Once Keyra has it, it holds it until the press or the timeout. Until then
+                                                // (locked, busy, out of reach) this is the only copy: back to the form.
+                                                runPress(this@SaveActivity, a, { a.save(t, url, u, pw).also { password = "" } }) {
+                                                    val refused = it is Press.Done && password.isNotEmpty()
+                                                    if (refused) error = (it as Press.Done).text
+                                                    press = if (refused) null else it
+                                                }
+                                            }
                                         }
                                     },
                                 ) { Text(stringResource(R.string.save_button)) }

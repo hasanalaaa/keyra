@@ -26,6 +26,12 @@ import app.keyra.android.match.HostMatcher
 import app.keyra.android.store.appStore
 import java.io.IOException
 import java.security.GeneralSecurityException
+import java.util.UUID
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -51,25 +57,22 @@ class KeyraAutofillService : AutofillService() {
         cancellationSignal.setOnCancelListener { cancelled.set(true) }
         Keyra.io.execute {
             // Unreachable or locked Keyra: still offer "Choose a login" and Save.
-            val entries = try {
-                api.entries()
-            } catch (e: IOException) {
-                Log.i(TAG, "logins unavailable")
-                emptyList()
-            }
-            if (!cancelled.get()) callback.onSuccess(response(parsed, HostMatcher.match(entries, parsed.target, pinned)))
+            val entries = loginsWithin(Keyra.io, FILL_WAIT_MS, api::entries)
+            if (entries == null) Log.i(TAG, "logins unavailable")
+            if (!cancelled.get()) callback.onSuccess(response(parsed, HostMatcher.match(entries.orEmpty(), parsed.target, pinned)))
         }
     }
 
     private fun response(parsed: ParsedStructure, matches: List<Entry>): FillResponse {
         val form = parsed.form
-        val ids = parsed.idsOf(form.usernames + form.passwords)
-        val what = form.what()
         val b = FillResponse.Builder()
-        matches.forEachIndexed { i, e ->
-            b.addDataset(dataset(ids, getString(R.string.af_dataset, e.title), sender(AutofillAuthActivity.armIntent(this, e, what), i)))
+        for ((what, fields) in form.offers()) {
+            val ids = parsed.idsOf(fields)
+            for (e in matches) {
+                b.addDataset(dataset(ids, getString(R.string.af_dataset, e.title), sender(AutofillAuthActivity.armIntent(this, e, what))))
+            }
+            b.addDataset(dataset(ids, getString(R.string.af_pick), sender(AutofillAuthActivity.pickIntent(this, parsed.target, what))))
         }
-        b.addDataset(dataset(ids, getString(R.string.af_pick), sender(AutofillAuthActivity.pickIntent(this, parsed.target, what), matches.size)))
         if (form.passwords.isNotEmpty()) {
             val type = SaveInfo.SAVE_DATA_TYPE_PASSWORD or (if (form.usernames.isEmpty()) 0 else SaveInfo.SAVE_DATA_TYPE_USERNAME)
             val save = SaveInfo.Builder(type, parsed.idsOf(form.passwords).toTypedArray())
@@ -89,8 +92,9 @@ class KeyraAutofillService : AutofillService() {
         return d.build()
     }
 
-    private fun sender(intent: Intent, requestCode: Int): IntentSender =
-        PendingIntent.getActivity(this, requestCode, intent, PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE, launchOptions()).intentSender
+    /** The identifier keeps them apart: in split screen, one form's suggestions must not cancel the other's. */
+    private fun sender(intent: Intent): IntentSender =
+        PendingIntent.getActivity(this, 0, intent.setIdentifier(UUID.randomUUID().toString()), PendingIntent.FLAG_IMMUTABLE, launchOptions()).intentSender
 
     /**
      * The form's app starts these screens, often while it is closing (a submitted login);
@@ -113,7 +117,7 @@ class KeyraAutofillService : AutofillService() {
         // The username may have been on an earlier screen of the same flow.
         val screens = request.fillContexts.map { StructureParser.parse(it.structure, withValues = true) }
         val last = screens.lastOrNull() ?: return callback.onSuccess()
-        val password = last.textOf(last.form.passwords)
+        val password = passwordToSave(last.form.passwords.map { last.textOf(listOf(it)) })
         if (password.isEmpty()) {
             Log.i(TAG, "save request without a password (${last.fields.size} fields, ${last.form.passwords.size} password fields)")
             return callback.onSuccess()
@@ -128,5 +132,21 @@ class KeyraAutofillService : AutofillService() {
     private companion object {
         const val TAG = "KeyraAutofill"
         const val SAVE_REQUEST = 1000
+        const val FILL_WAIT_MS = 3000L
+    }
+}
+
+/**
+ * The logins, or null when Keyra does not give them within [ms]: Android drops a fill request (and
+ * with it the offer to save) after 5 s, sooner than an absent Keyra times out.
+ */
+internal fun loginsWithin(pool: ExecutorService, ms: Long, list: () -> List<Entry>): List<Entry>? {
+    val asked = pool.submit(Callable(list))
+    return try {
+        asked.get(ms, TimeUnit.MILLISECONDS)
+    } catch (_: TimeoutException) {
+        null
+    } catch (e: ExecutionException) {
+        if (e.cause is IOException) null else throw e
     }
 }

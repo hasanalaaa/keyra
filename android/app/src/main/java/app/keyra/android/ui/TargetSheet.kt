@@ -3,7 +3,6 @@ package app.keyra.android.ui
 import android.content.Intent
 import android.os.SystemClock
 import android.provider.Settings
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,6 +11,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -31,6 +31,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,7 +83,6 @@ fun TargetSheet(
         ) {
             if (pairing) {
                 PairFlow(
-                    known = (info as? TargetInfo.Known)?.targets?.bonds.orEmpty(),
                     paired = { bond ->
                         onPhone(bond.addr)
                         onChoose(bond.addr)
@@ -163,7 +163,7 @@ private fun Choice(
     extra: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
-    Column(Modifier.clickable(role = Role.RadioButton, onClick = onClick)) {
+    Column(Modifier.selectable(selected = selected, role = Role.RadioButton, onClick = onClick)) {
         ListItem(
             headlineContent = { Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)) },
             supportingContent = detail?.let { { Text(it) } },
@@ -187,7 +187,7 @@ private fun Note(text: String) {
  * and saving only.
  */
 @Composable
-private fun PairFlow(known: List<Bond>, paired: (Bond) -> Unit, close: () -> Unit) {
+private fun PairFlow(paired: (Bond) -> Unit, close: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val api = remember { runCatching { Keyra.api(context) }.getOrNull() }
@@ -199,8 +199,12 @@ private fun PairFlow(known: List<Bond>, paired: (Bond) -> Unit, close: () -> Uni
         val a = api ?: return
         job = scope.launch {
             press = Press.Arming
+            // Asked now, not taken from the screen: a device paired since that list was loaded
+            // would count as new and be marked as this phone.
+            val known: List<Bond>
             val armed = try {
-                withContext(Dispatchers.IO) { a.pairBle() }
+                known = withContext(Dispatchers.IO) { a.targets().bonds }
+                armOrWithdraw(a) { a.pairBle() }
             } catch (e: Exception) {
                 press = Press.Done(false, Keyra.message(context, e))
                 return@launch
@@ -230,6 +234,14 @@ private fun PairFlow(known: List<Bond>, paired: (Bond) -> Unit, close: () -> Uni
                     return@launch
                 }
             }
+        }
+    }
+
+    // Closed before the press: withdraw, or the next press would open pairing with nobody looking.
+    DisposableEffect(Unit) {
+        onDispose {
+            val w = press as? Press.Waiting
+            if (w != null && !open) api?.let { Keyra.io.execute { runCatching { it.cancel(w.requestId) } } }
         }
     }
 

@@ -17,9 +17,15 @@
         android:theme="@style/Theme.Keyra"
         tools:ignore="DataExtractionRules">
 
+        <!--
+          configChanges: when Keyra connects to this phone (or leaves it) Android sees a keyboard come
+          or go and restarts activities, which would drop the press being waited for, or the login
+          about to be saved.
+        -->
         <!-- Also receives a token shared as text (e.g. from the camera's QR scanner). -->
         <activity
             android:name=".ui.MainActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize"
             android:exported="true"
             android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize">
@@ -36,12 +42,14 @@
 
         <activity
             android:name=".autofill.AutofillAuthActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize"
             android:excludeFromRecents="true"
             android:exported="false"
             android:theme="@style/Theme.Keyra.Dialog" />
 
         <activity
             android:name=".autofill.SaveActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize"
             android:excludeFromRecents="true"
             android:exported="false"
             android:theme="@style/Theme.Keyra.Dialog" />

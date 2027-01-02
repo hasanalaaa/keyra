@@ -17,6 +17,7 @@ class ResultMessagesTest {
         "not_cancelled", "unsupported_format", "corrupt", "busy", "locked", "rate_limited",
         "invalid_token", "not_found", "forbidden", "no_time", "invalid", "host_mismatch",
         "too_large", "method_not_allowed", "full", "csrf",
+        "ble_disabled", "bonds_full", "ble_unavailable",
     )
 
     @Test
