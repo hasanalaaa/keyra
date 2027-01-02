@@ -92,7 +92,7 @@ sequenceDiagram
 |---|---|
 | **Types like a keyboard** | USB and Bluetooth keyboard. Handles Caps Lock and always releases keys, even on errors. |
 | **Any input language** | Tell Keyra each computer's system once: on Windows it types character codes that ignore the active language; on a Mac or iPhone in Arabic it switches to English, types, and switches back. |
-| **Updates over Wi-Fi** | **Device → Firmware update** checks GitHub for a new version and installs it after a press of Keyra's button. Only firmware signed with your key is accepted, never an older version, and a version that fails to start rolls back by itself. |
+| **Updates over Wi-Fi** | **Device → Firmware update** checks GitHub for a new version and installs it after a press of Keyra's button. Only firmware signed with Keyra's release key is accepted, never an older version, and a version that fails to start rolls back by itself. |
 | **Passkeys and security key (USB)** | Keyra is also a FIDO2/U2F security key: create and use passkeys, or use it as a second factor, on sites that support security keys. Press the button when the light double-blinks white. Up to 50 passkeys, listed in **Security → Passkeys**. Optional security key PIN (set from the computer), `hmac-secret` and `credProtect`; passkeys travel in encrypted backups by default. Not FIDO certified; see [docs/FIDO.md](docs/FIDO.md). |
 | **Browser extension (optional)** | Keyra Companion for Chrome 116+, Edge, Brave, Opera, Vivaldi and Firefox 128+: a Keyra key in login fields lists the logins for that site, warns before typing a login on another site, fills a strong password from Keyra in sign-up forms and offers **Save to Keyra?** afterwards. Connects with one press; never sees a stored password. See [extension/README.md](extension/README.md). |
 
@@ -194,7 +194,7 @@ Pin details, flashing options and the optional hardening steps: **[docs/HARDWARE
 
 <p align="center"><img src="hardware/enclosure/previews/Cable.jpg" width="70%" alt="The printed Keyra case: a big mechanical button with a light ring, and the Contour debossed in the lid"></p>
 
-A printable case for the dual USB-C YD-ESP32-S3 board: five parts, a big mechanical button that presses the board's own BOOT switch, a clear ring that carries the LED's light around it, and the Contour debossed in the lid. No screws, no extra electronics. Cable and USB-C dongle versions, the parametric OpenSCAD source and print settings: **[hardware/enclosure](hardware/enclosure)**.
+A printable case for the dual USB-C YD-ESP32-S3 board: five parts, a big mechanical button that presses the board's own BOOT switch, a clear ring that carries the LED's light around it, and the Contour debossed in the lid. No screws, no extra electronics. Cable and USB-C dongle versions, the parametric OpenSCAD source and print settings: **[hardware/enclosure](hardware/enclosure)**. A vented version with a steadier button, not printed yet: **[Keyra Air](hardware/enclosure/air)**.
 
 ## Quick start
 
@@ -258,7 +258,7 @@ Keyra can also join your home network, so you can open it from any phone or lapt
 2. Open **Device → Firmware update** and tap **Check for updates**.
 3. If a newer version is listed, tap **Download and install**, then **press Keyra's button** when the sheet asks. Keyra restarts with the new version; unlock it again.
 
-Your accounts stay as they are (the vault has its own storage). Keyra accepts only firmware signed with your release key, never an older version, and if the new version fails to start it goes back to the previous one by itself. Without home Wi-Fi, **Install from a file** takes a downloaded `keyra-firmware.bin`.
+Your accounts stay as they are (the vault has its own storage). Keyra accepts only firmware signed with Keyra's release key, never an older version, and if the new version fails to start it goes back to the previous one by itself. Without home Wi-Fi, **Install from a file** takes a downloaded `keyra-firmware.bin`.
 
 ### New password for a website
 

@@ -8,6 +8,23 @@ All notable changes to Keyra are documented here. The format follows
 
 ### Security
 
+- **Your next button press can no longer erase Keyra by surprise.** An erase, restore or delete that was asked for
+  twice, or whose screen was closed before Keyra answered, stayed armed with nothing on the screen. A factory reset
+  asked for by a signed-in browser also outlived the lock. All of them now end with their screen or session.
+- **A press approves only what was already waiting when your finger went down.**
+- **Wrong passphrases from another device no longer delay a browser you trusted.** Trusted browsers have their own
+  limit. Guesses made before a new browser is approved, or before a passphrase change, are now reported.
+- **Typing in several steps stops when Keyra locks or the computer changes**; the rest is typed nowhere.
+- **Bluetooth:** a device that pairs can no longer take the place of one paired before. A paired device that uses its
+  plain Bluetooth address must be forgotten in the app before it can pair again.
+- **Passkeys:** software on the computer can no longer list a site's passkeys without a press.
+- **A factory reset also erases a vault that could not be read at start-up.** It could report success, and the old
+  vault came back later.
+- **Android:** pairing marks only the device that pairs now, so passwords meant for your phone do not go to another
+  one; autofill types what belongs in the chosen field (it could put the password in the user name field); a phone
+  Keyra forgot is asked about, not replaced by the computer.
+- **Releases** are published only from `main`, after CI passed, from an unchanged checkout, signed with the same key
+  as the last one. CI actions are pinned to commits.
 - **A factory reset armed from the network while Keyra is locked ends when you unlock**, and it can only wipe a
   vault that is still locked. Before, your next button press could have approved it.
 - **A failed flash read while listing files is an error, not the end of the list.** The one-time move of the
@@ -29,8 +46,47 @@ All notable changes to Keyra are documented here. The format follows
 
 ### Fixed
 
+- `docs/HARDWARE.md` no longer says there is no enclosure.
 - The backup button no longer stays disabled when the settings request fails.
 - Signing in with several passkeys on one site works after a slow unlock and press.
+- **One damaged account no longer locks you out of the others.** Keyra opens the rest, says what it cannot read, and
+  never touches the damaged data until you restore a backup with Replace.
+- **Backups never look complete when they are not.** With damaged data Keyra asks first, and it refuses to make a
+  backup too big to be restored. (`GET /api/entries` may carry `damaged`; `POST /api/backup` accepts `partial`.)
+- **Merging a backup keeps every account in it**, also those that share name, user name and address. So does a CSV
+  import; importing the same file again still adds nothing.
+- One damaged passkey no longer disables the others. Settings shows it, and backups work again.
+- On 16 MB boards the moved vault opens even if its old area can no longer be erased, and a vault on flash that no
+  longer takes writes still opens, so you can back it up.
+- When Keyra cannot open its vault, the app says how to try again and offers the erase, with the button.
+- A home network on 192.168.4.x no longer stops the clock and updates. Keyra moves its own Wi-Fi to another private
+  range while needed; `net.ap.ip` in `GET /api/state` says where, and `http://keyra.local` keeps working.
+- Keyra rejoins the home network when it stops giving Keyra an address, and sooner after a link that vanished
+  silently. Repeated update downloads no longer leak memory.
+- The app shows which app or extension asks to save an account, and a passkey request waiting for an unlock no longer
+  takes the press that approves a new browser.
+- The app no longer says "locked" when Keyra did not answer, no longer stays on "wait" after a wrong-passphrase
+  delay, and no longer freezes when you close the list of home networks. ↑/↓ reach every account.
+- **Imports** that stop half way say so; a CSV that is not UTF-8 is refused instead of damaging passwords; a QR import
+  never puts two codes on one account.
+- **Browser extension:** a missed press or a locked Keyra no longer loses the new password: "Try again" saves it.
+  "Email address" fields are recognised.
+- **Android:** the press and save screens stay open when Keyra connects as a keyboard; a refused save can be tried
+  again; a changed password is saved, not the old one; suggestions and saving work when Keyra is out of reach and in
+  split screen.
+- **keyra-mcp:** cancelling a call or closing the client withdraws the request; one missed answer no longer counts as
+  the result.
+- **Website:** the installer follows each release (it stayed on the previous one); the command-line steps name the
+  file for other boards.
+
+### Added
+
+- **Keyra Air** (`hardware/enclosure/air/`): a new printable case. The button moves on two parallel links, so it goes
+  straight down instead of tipping toward BOOT, with three links to choose how firm it is. Vents echo the Contour
+  above the chip, and the lid's front snaps are whole. Same measurements and light ring as the accepted case. Cable
+  and dongle print projects, STL, STEP and a parametric source. Checked by computer; not printed yet.
+- **Chip temperature** under Device → About, from the ESP32-S3's own sensor (`device.tempC` in `GET /api/state`, with
+  a session). It lets you compare two cases yourself.
 
 ## [0.4.7] - 2026-11-22
 
